@@ -95,12 +95,13 @@ function demo() {
     group: 'Class 2B',
     items: sample,
     closes: Date.now() + 3600000 * 6,
-    when: Date.now() + 3600000 * 16,
+    when: Date.parse(dateInput(Date.now() + 86400000).slice(0, 10) + 'T15:30:00+05:30'),
     pickup: 'Clubhouse entrance',
   })
   change(s, lead.id, { type: 'select', shop: sh.id, order: oid, product: s.shops[0].products[0].id })
   const parent = register(s, 'parent', 'Arun')
   change(s, parent.id, { type: 'join', order: oid })
+  register(s, 'parent', 'Priya')
   change(s, lead.id, {
     type: 'chat',
     order: oid,
@@ -126,7 +127,13 @@ export async function send(a: Action, token: string, isDemo: boolean) {
   if (isDemo) {
     const d = demoState()
     const result = a.type === 'view' ? undefined : change(d, token, a)
-    const view = project(d, token, a.invite)
+    const invitation = d.orders.find(
+      (order) =>
+        order.stage === 'open' &&
+        order.closes > Date.now() &&
+        !order.members.some((member) => member.id === token),
+    )
+    const view = project(d, token, invitation?.id)
     if (a.type !== 'view') localStorage.setItem('gb:example:1', JSON.stringify(d))
     return { view, result, key: '' }
   }

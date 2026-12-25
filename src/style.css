@@ -414,6 +414,7 @@ aside[role='alert']:not(:empty) {
   background: #4a2696;
 }
 .demo select {
+  color: var(--ink);
   width: auto;
   max-width: 230px;
   font-size: 0.91rem;
@@ -656,7 +657,7 @@ footer.wrap {
     display: none;
   }
   .wrap {
-    width: 92%;
+    width: calc(100% - 32px);
   }
   .minihero p {
     max-width: 51%;
@@ -735,6 +736,9 @@ footer.wrap {
   .grid .panel,
   .panel {
     padding: 16px;
+  }
+  dialog {
+    padding: 20px;
   }
   .pair {
     grid-template-columns: 1fr;

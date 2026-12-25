@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client'
-import { useState, useEffect, useRef, type ReactNode, type FormEvent } from 'react'
+import { useState, useEffect, useRef, type FormEvent } from 'react'
 import {
   ShoppingBasket,
   UsersRound,
@@ -19,7 +19,6 @@ import {
   Sparkles,
   Send,
   LogOut,
-  Link as LinkIcon,
   Flag,
   Search,
   ReceiptIndianRupee,
@@ -177,6 +176,8 @@ function Welcome({
   const [role, set] = useState('parent')
   const modal = useRef<HTMLDialogElement>(null)
   useEffect(() => {
+    const error = modal.current?.querySelector('#auth-error')
+    if (error) error.textContent = ''
     if (mode) modal.current?.showModal()
     else modal.current?.close()
   }, [mode])
@@ -799,7 +800,7 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
             </small>
             <strong>{o.title}</strong>
             <small>
-              {kitCount(o)} kits · {time(o.when)} IST
+              {kitCount(o)} {kitCount(o) === 1 ? 'kit' : 'kits'} · {time(o.when)} IST
             </small>
           </span>
           <span className="badge">{labels[o.stage]}</span>
@@ -955,7 +956,8 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
             )}
             {me && (
               <small>
-                Your share · {me.qty} kit(s) · {amount ? money(me.qty * amount) : 'Waiting for price'}
+                Your share · {me.qty} {me.qty === 1 ? 'kit' : 'kits'} ·{' '}
+                {amount ? money(me.qty * amount) : 'Waiting for price'}
               </small>
             )}
           </section>
@@ -1100,11 +1102,11 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                   label="UPI transaction reference"
                   name="ref"
                   max={28}
-                  value={demo ? 'DEMO' + me.id.slice(0, 8) : ''}
+                  value={demo ? 'DEMO' + o.id.slice(0, 8) + me.id.slice(0, 8) : ''}
                 />
                 <label className="consent">
                   <input required name="consent" type="checkbox" />I approve {money(me.qty * amount)} and
-                  authorise {o.leadName} to collect my kit(s).
+                  authorise {o.leadName} to collect my {me.qty === 1 ? 'kit' : 'kits'}.
                 </label>
                 <button>
                   <ReceiptIndianRupee />
@@ -1427,7 +1429,11 @@ function App() {
         <Welcome
           invite={initialInvite()}
           auth={(a) => void doAction(a)}
-          explore={() => demoAccount(demoState().orders[0].lead)}
+          explore={() => {
+            const sample = demoState()
+            const lead = sample.orders[0].lead
+            demoAccount(sample.people.find((p) => p.id === lead && !p.blocked)?.id || 'admin')
+          }}
         />
         {error && <p role="alert">{error}</p>}
       </>
@@ -1440,7 +1446,7 @@ function App() {
       {demo && (
         <div className="demo">
           <div className="wrap between">
-            <b>Demo · Sample data only</b>
+            <b>Demo · Switch roles to try each step</b>
             <div className="row">
               <select
                 aria-label="Demo account"
@@ -1448,8 +1454,9 @@ function App() {
                 onChange={(e) => demoAccount(e.target.value)}
               >
                 {demoState().people.map((p) => (
-                  <option key={p.id} value={p.id}>
+                  <option key={p.id} value={p.id} disabled={p.blocked}>
                     {p.name} · {nameOf[p.role]}
+                    {p.blocked ? ' (suspended)' : ''}
                   </option>
                 ))}
               </select>

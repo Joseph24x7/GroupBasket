@@ -1,5 +1,7 @@
 # GroupBasket
 
+[Open GroupBasket](https://groupbasket.pages.dev/) and select **Explore demo** to try the sample order.
+
 GroupBasket helps families turn a school supplies list into a group order at a local shop. The price per kit can drop as families join. One parent collects the kits and distributes them at an agreed meeting point.
 
 ## Try the pilot
