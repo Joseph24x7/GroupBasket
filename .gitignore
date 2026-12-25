@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env*
+!.env.example
+.dev.vars
+.wrangler/
+.local/
+*.db*
+*.log
+.DS_Store
+supabase/.temp/
