@@ -1,7 +1,9 @@
+import {parse, materialProblem, basketStatus, route} from './workflow.ts'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, useRef, type FormEvent } from 'react'
 import {
   ShoppingBasket,
+  ArrowLeft, AlertCircle, LoaderCircle,
   UsersRound,
   Store,
   ShieldCheck,
@@ -44,7 +46,6 @@ import {
   demoState,
   resetDemo,
   send,
-  parse,
   example,
   priceList,
   dateInput,
@@ -61,17 +62,7 @@ import './style.css'
 type Run = (a: Action, done?: (id?: string) => void) => void
 type Props = { v: View; run: Run }
 const nameOf = { parent: 'Parent', shop: 'Shopkeeper', admin: 'Admin' }
-const labels = {
-  open: 'Open',
-  review: 'Awaiting shop',
-  pay: 'Payments open',
-  packing: 'Packing',
-  ready: 'Ready for pickup',
-  collected: 'Distributing',
-  done: 'Completed',
-  cancelled: 'Cancelled',
-}
-const initialInvite = () => new URLSearchParams(location.hash.slice(1)).get('join') || ''
+const initialInvite = () => route(location.hash).invite
 const shareLink = (o: Order) => location.origin + location.pathname + '#join=' + o.id
 const form = (e: FormEvent<HTMLFormElement>) => {
   e.preventDefault()
@@ -164,10 +155,11 @@ function Heading({ tag, title, desc }: { tag: string; title: string; desc?: stri
   )
 }
 function Welcome({
-  invite,
+  pending,invite,
   auth,
   explore,
 }: {
+  pending:boolean
   invite: string
   auth: (data: Action) => void
   explore: () => void
@@ -262,16 +254,17 @@ function Welcome({
           </div>
         </div>
       </section>
-      <dialog ref={modal} onCancel={() => modeSet('')}>
+      <dialog ref={modal} aria-labelledby="auth-title" onCancel={e => pending ? e.preventDefault() : modeSet('')}>
         <div className="between">
           <Logo />
-          <button className="icon" aria-label="Close" onClick={() => modeSet('')}>
+          <button disabled={pending} className="icon" aria-label="Close" onClick={() => modeSet('')}>
             <X />
           </button>
         </div>
-        <h2>{signup ? 'Create your account' : 'Sign in with your key'}</h2>
+        <h2 id="auth-title">{signup ? 'Create your account' : 'Sign in with your key'}</h2>
         <form
-          className="stack"
+          className="stack" key={mode} aria-busy={pending} inert={pending}
+          onInput={e=>{const slot=e.currentTarget.parentElement?.querySelector('#auth-error');if(slot)slot.textContent=''}}
           onSubmit={(e) => {
             const f = form(e)
             auth(
@@ -280,7 +273,7 @@ function Welcome({
                     type: 'signup',
                     name: f.name,
                     role,
-                    shop: shop ? { name: f.store, area: f.area, upi: f.upi } : undefined,
+                    shop: shop ? { name: f.store, area: f.area, upi: f.upi.trim() } : undefined,
                   }
                 : { type: 'view', key: f.key.trim() },
             )
@@ -320,7 +313,7 @@ function Welcome({
               <p className="hint">Parents, shopkeepers and administrators use their own account keys.</p>
             </>
           )}
-          <button>{signup ? 'Create account' : 'Sign in'}</button>
+          <button disabled={pending}>{pending?'Please wait…':signup ? 'Create account' : 'Sign in'}</button>
           <button type="button" className="link" onClick={() => modeSet(signup ? 'login' : 'signup')}>
             {signup ? 'Have a key? Sign in' : 'New here? Create an account'}
           </button>
@@ -334,11 +327,17 @@ function Builder({ run }: { run: Run }) {
   const [message, setMsg] = useState(''),
     [items, itemsSet] = useState<Item[]>([]),
     [title, setTitle] = useState('')
+  const [started]=useState(Date.now)
+  const problem=materialProblem(items)
+  const review=useRef<HTMLFormElement>(null)
   function read(s: string) {
+    if(items.length && !confirm('Replace the current kit name and materials with the new list?'))return
+    setMsg(s)
+    if(window.matchMedia('(max-width:840px)').matches)review.current?.scrollIntoView({block:'start'})
     itemsSet(parse(s))
     setTitle(/sunflower/i.test(s) ? 'Sunflower kit' : 'Activity kit')
   }
-  const next = Date.now() + 86400000
+  const next = started + 86400000
   return (
     <>
       <section className="minihero">
@@ -361,7 +360,6 @@ function Builder({ run }: { run: Run }) {
             <button
               className="link"
               onClick={() => {
-                setMsg(example)
                 read(example)
               }}
             >
@@ -386,10 +384,11 @@ function Builder({ run }: { run: Run }) {
           <div className="rule" />
           <p>Only include supplies. Leave out children’s names, phone numbers and private addresses.</p>
         </section>
-        <form
+        <form ref={review}
           className="panel stack"
           onSubmit={(e) => {
             const f = form(e)
+            if(problem||!items.length) return
             run({
               type: 'create',
               title,
@@ -415,22 +414,21 @@ function Builder({ run }: { run: Run }) {
             />
           </label>
           {items.map((item, i) => (
-            <div className="item" key={i}>
+            <div className="item material" key={i}>
               <input
                 required
                 aria-label={'Material ' + (i + 1)}
                 maxLength={65}
                 placeholder="Material"
-                value={item.name}
+                aria-invalid={item.name.trim().length>65} value={item.name}
                 onChange={(e) =>
                   itemsSet(items.map((q, j) => (j === i ? { ...q, name: e.target.value } : q)))
                 }
               />
-              <Count
-                n={item.qty}
-                limit={100}
-                set={(n) => itemsSet(items.map((q, j) => (j === i ? { ...q, qty: n } : q)))}
-              />
+              <label className="quantity">Qty
+                <input type="number" aria-label={'Quantity '+(i+1)} min={1} max={100} required inputMode="numeric" value={item.qty || ''} aria-invalid={item.qty<1||item.qty>100}
+                  onChange={e=>itemsSet(items.map((q,j)=>j===i?{...q,qty:+e.target.value}:q))}/>
+              </label>
               <button
                 className="icon"
                 type="button"
@@ -450,6 +448,7 @@ function Builder({ run }: { run: Run }) {
             <Plus />
             Add material
           </button>
+          {problem&&<p role="alert">{problem}</p>}
           <Field name="group" max={45} label="Class or group" placeholder="Class 2B" />
           <Field
             name="pickup"
@@ -462,11 +461,12 @@ function Builder({ run }: { run: Run }) {
               name="close"
               label="Join by (IST)"
               type="datetime-local"
-              value={dateInput(Date.now() + 3600000 * 2)}
+              value={dateInput(started + 3600000 * 2)}
             />
             <Field name="when" label="Handover (IST)" type="datetime-local" value={dateInput(next)} />
           </div>
-          <button disabled={!items.length}>Start group order</button>
+          {!items.length&&<small>Read the message or add a material to start.</small>}
+          <button disabled={!items.length||!!problem}>Start group order</button>
           <small>You’ll be the lead and reserve the first kit.</small>
         </form>
       </div>
@@ -476,7 +476,11 @@ function Builder({ run }: { run: Run }) {
 function Catalogue({ v, run }: Props) {
   const sh = v.shops.find((x) => x.id === v.me.id)!
   const [tiers, set] = useState<Price[]>(priceList),
-    [editor, edit] = useState({ name: '', stock: 40 })
+    [editor, edit] = useState({ name: '', stock: 40, target:'' })
+  const formRef=useRef<HTMLFormElement>(null)
+  function cancelEdit(){edit({name:'',stock:40,target:''});set(priceList)}
+  const badTier=tiers.some((t,i)=>t.min>editor.stock || t.price>10000 || t.price<1 || (i>0 &&(t.min<=tiers[i-1].min||t.price>=tiers[i-1].price)))
+  const last=tiers[tiers.length-1]
   if (!sh.verified)
     return (
       <section className="wrap">
@@ -491,18 +495,15 @@ function Catalogue({ v, run }: Props) {
     )
   return (
     <div className="wrap grid">
-      <form
+      <form ref={formRef}
         className="stack panel"
         onSubmit={(e) => {
           e.preventDefault()
-          run({ type: 'product', ...editor, tiers }, () => {
-            edit({ name: '', stock: 40 })
-            set(priceList)
-          })
+          if(!badTier)run({ type: 'product', ...editor, tiers }, cancelEdit)
         }}
       >
         <h2>
-          <Store /> Set kit prices
+          <Store /> {editor.target?'Edit listing':'Set kit prices'}
         </h2>
         <label>
           Product or kit name
@@ -534,7 +535,8 @@ function Catalogue({ v, run }: Props) {
             {(['min', 'price'] as const).map((f) => (
               <input
                 key={f}
-                aria-label={f + ' ' + (i + 1)}
+                aria-label={(f==='min'?'Minimum kits ':'Price per kit ')+(i+1)}
+                max={f==='min'?editor.stock:10000}
                 type="number"
                 min="1"
                 required
@@ -559,17 +561,19 @@ function Catalogue({ v, run }: Props) {
         <button
           className="link left"
           type="button"
-          disabled={tiers.length >= 6}
+          disabled={tiers.length >= 6||last.min>=editor.stock||last.price<=1}
           onClick={() =>
-            set([...tiers, { min: tiers.at(-1)!.min + 5, price: Math.max(1, tiers.at(-1)!.price - 5) }])
+            set([...tiers, { min: Math.min(last.min+5,editor.stock), price: Math.max(1,last.price-5) }])
           }
         >
           <Plus />
           Add price tier
         </button>
-        <button>Save prices</button>
+        {badTier&&<p role="alert">Each tier needs a higher quantity and a lower price. Stay within the maximum kits per group and ₹1–₹10,000 per kit.</p>}
+        <button disabled={badTier}>{editor.target?'Save changes':'Save prices'}</button>
+        {editor.target&&<button type="button" className="link" onClick={cancelEdit}>Cancel edit</button>}
         <small>
-          Saving the same name updates future quotes. Existing baskets keep their selected prices.
+          Use the pencil to change a listing. Existing baskets keep their selected prices.
         </small>
       </form>
       <div className="panel stack">
@@ -584,7 +588,8 @@ function Catalogue({ v, run }: Props) {
                 <button
                   className="icon"
                   onClick={() => {
-                    edit({ name: x.name, stock: x.stock })
+                    edit({ name: x.name, stock: x.stock,target:x.id })
+                    formRef.current?.scrollIntoView({block:'start'})
                     set(x.tiers)
                   }}
                   aria-label="Edit prices"
@@ -595,7 +600,7 @@ function Catalogue({ v, run }: Props) {
                   aria-label="Remove listing"
                   className="icon"
                   onClick={() => {
-                    if (confirm('Remove this listing?')) run({ type: 'remove', target: x.id })
+                    if (confirm('Remove '+x.name+' from the catalogue?')) run({ type: 'remove', target: x.id },()=>{if(editor.target===x.id)cancelEdit()})
                   }}
                 >
                   <Trash2 />
@@ -634,16 +639,18 @@ function Admin({ v, run }: Props) {
           <Search />
           <input
             value={term}
-            placeholder="Find by name or account ID"
+            aria-label="Find by name or account ID" placeholder="Find by name or account ID"
             onChange={(e) => find(e.target.value)}
           />
         </label>
+        {term&&<button className="link left" onClick={()=>find('')}><X/> Show all accounts</button>}
+        {term&&!v.people.some(p=>p.role!=='admin' && [p.name,p.id,v.shops.find(sh=>sh.id===p.id)?.name].join(' ').toLowerCase().includes(term.trim().toLowerCase()))&&<p>No accounts match your search.</p>}
         {v.people
           .filter((p) => p.role !== 'admin')
           .map((p) => {
             const sh = v.shops.find((x) => x.id === p.id)
             if (
-              !(p.name + ' ' + p.id + ' ' + (sh?.name || '')).toLowerCase().includes(term.toLowerCase())
+              !(p.name + ' ' + p.id + ' ' + (sh?.name || '')).toLowerCase().includes(term.trim().toLowerCase())
             )
               return null
             return (
@@ -733,9 +740,9 @@ function Admin({ v, run }: Props) {
 }
 function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
   const [query, set] = useState(''),
-    inv = v.invite
+    inv = v.invite && v.invite.closes>Date.now() ? v.invite : undefined
   const visible = v.orders.filter((o) =>
-    (o.group + ' ' + o.title + ' ' + o.id).toLowerCase().includes(query.toLowerCase()),
+    (o.group + ' ' + o.title + ' ' + o.id).toLowerCase().includes(query.trim().toLowerCase()),
   )
   return (
     <section className="wrap stack">
@@ -744,12 +751,13 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
           <div className="eyebrow">Private invitation · {inv.group}</div>
           <h2>{inv.title}</h2>
           <p>
-            {inv.leadName} is organising {inv.count} kits.{' '}
-            {inv.cost ? money(inv.cost) + ' per kit if you join.' : 'Shop price pending.'}
+            {inv.leadName} is organising {inv.count} {inv.count===1?'kit':'kits'}.{' '}
+            {!inv.remaining ? 'All kits are reserved. Check back if a place opens.' : inv.cost ? money(inv.cost) + ' per kit if you join.' : 'Shop price pending.'}
           </p>
+          <div className="meta"><span><Store/>{inv.shopName||'Shop pending'}</span><span><Clock/> Join by {time(inv.closes)} IST</span><span><PackageCheck/> Handover {time(inv.when)} IST</span></div>
           <p>{inv.items.map((x) => x.qty + ' × ' + x.name).join(', ')}</p>
-          <button onClick={() => run({ type: 'join', order: inv.id }, () => go(inv.id))}>
-            Join +1 and enter chat
+          <button disabled={!inv.remaining} onClick={() => run({ type: 'join', order: inv.id })}>
+            {inv.remaining?'Join +1 and enter chat':'Basket full'}
           </button>
           <small>
             The group and selected shop can see your display name, quantity and chat messages. You
@@ -774,13 +782,13 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
         <label className="item">
           <Search />
           <input
-            placeholder="Find by kit, class or code"
+            aria-label="Find by kit, class or code" placeholder="Find by kit, class or code"
             value={query}
             onChange={(e) => set(e.target.value)}
           />
         </label>
       )}
-      {!visible.length && (
+      {!visible.length && (!inv || !!query) && (
         <div className="panel empty">
           <ShoppingBasket />
           <h3>{query ? 'No baskets match' : 'No orders yet'}</h3>
@@ -791,8 +799,17 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
           </p>
         </div>
       )}
-      {visible.map((o) => (
-        <button className="panel orderline" key={o.id} onClick={() => go(o.id)}>
+      {visible.map((o) => {
+       const status=basketStatus(o,!!v.shops.find(s=>s.id===o.shop)?.verified)
+       const mine=o.members.find(m=>m.id===v.me.id)
+       const action = status.paused ? 'Contact admin' : status.expired ? 'Review with group' :
+          o.stage==='open'&&o.lead===v.me.id&& !o.shop ? 'Choose a shop' :
+          o.stage==='review'&&v.me.id===o.shop ? 'Review and confirm' :
+          o.stage==='pay'&& mine?.paid==='pending' ? (mine.needsCorrection?'Check reference':'Payment due') :
+          o.stage==='pay'&&v.me.id===o.shop&&o.members.some(m=>m.paid==='submitted')?'Check receipts':
+          o.stage==='ready'&&o.lead===v.me.id ? 'Show pickup code' :
+          o.stage==='collected'&&mine&&!mine.received?'Show handover code':''
+       return <button className="panel orderline" key={o.id} onClick={() => go(o.id)}>
           <Thumb o={o} />
           <span className="grow">
             <small>
@@ -803,10 +820,11 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
               {kitCount(o)} {kitCount(o) === 1 ? 'kit' : 'kits'} · {time(o.when)} IST
             </small>
           </span>
-          <span className="badge">{labels[o.stage]}</span>
-          <strong>{o.tiers.length ? money(rate(o.tiers, kitCount(o))) + ' / kit' : 'No quote'}</strong>
+          <span className="statuscol"><span className={'badge'+(status.paused||status.expired?' attention':'')}>{status.badge}</span>
+          {action&&<small className="todo">{action}</small>}</span>
+          <strong>{o.tiers.length ? money(o.price||rate(o.tiers, status.n)) + ' / kit' : 'No quote'}</strong>
         </button>
-      ))}
+      })}
     </section>
   )
 }
@@ -819,18 +837,20 @@ function Thumb({ o }: { o: Order }) {
     </i>
   )
 }
-function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolean }) {
+function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: boolean;back:()=>void }) {
   const [report, show] = useState(false),
     [chat, say] = useState(''),
     [materials, expand] = useState(false)
   const stage = o.stage,
-    n = kitCount(o),
     lead = o.lead === v.me.id,
     seller = o.shop === v.me.id,
     me = o.members.find((m) => m.id === v.me.id)
   const sh = v.shops.find((x) => x.id === o.shop),
-    amount = o.price || rate(o.tiers, n),
-    open = stage === 'open' && o.closes > Date.now()
+    {n,open,full,paused,expired,available,canJoin,badge}=basketStatus(o,!!sh?.verified),
+    amount = o.price || rate(o.tiers, n)
+  const messages=useRef<HTMLDivElement>(null)
+  const atEnd=useRef(true)
+  useEffect(()=>{const el=messages.current;if(el&&atEnd.current)el.scrollTop=el.scrollHeight},[o.chat.length])
   const paid = o.members.filter((m) => m.paid === 'verified').length,
     received = o.members.filter((m) => m.received).length
   const act = (a: Action, cb?: (id?: string) => void) => run({ ...a, order: o.id }, cb)
@@ -846,6 +866,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
   )
   return (
     <div className="wrap stack">
+      <button className="link left" onClick={back}><ArrowLeft/>My orders</button>
       <section className="panel">
         <div className="between">
           <div className="row">
@@ -858,7 +879,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
               <p>Lead · {o.leadName}</p>
             </div>
           </div>
-          <span className="badge">{stage === 'open' && !open ? 'Joining closed' : labels[stage]}</span>
+          <span className={'badge'+(paused||expired?' attention':'')}>{badge}</span>
         </div>
         <div className="stats">
           <div>
@@ -875,7 +896,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
           </div>
         </div>
         <Tiers list={o.tiers} n={n} />
-        {open && next && (
+        {canJoin && next && (
           <small>
             {next.min - n} more kits unlock {money(next.price)} each.
           </small>
@@ -888,7 +909,11 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
             <MapPin /> {o.pickup} · {time(o.when)} IST
           </span>
         </div>
-        {open && !seller && (
+        {paused?<p className="note"><AlertCircle/> The lead or shop is unavailable. Pause payments and pickup, and report this to the administrator.</p>:
+          expired?<p className="note">The handover time has passed. New payments are closed. Use chat to check any outstanding transfers with the shop before cancelling.</p>:
+          stage==='open'&&!open?<p className="note">Joining is closed. Quantities are fixed. {lead? (o.shop?'Review the total and request shop approval.':'Choose a shop before handover.'):'The lead can now confirm the order.'}</p>:
+          open&&full?<p className="note">All {o.capacity} kits are reserved. No more kits can be added.</p>:null}
+        {canJoin && !seller && (
           <div className="row">
             {demo ? (
               <small>Demo orders stay on this device. Sharing is disabled.</small>
@@ -946,9 +971,9 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
             {me && open && (
               <div className="between">
                 <b>Your kits</b>
-                <Count n={me.qty} set={(qty) => act({ type: 'qty', qty })} />
+                <Count n={me.qty} limit={Math.min(10,me.qty+o.capacity-n)} set={(qty) => act({ type: 'qty', qty })} />
                 {!lead && (
-                  <button className="link danger" onClick={() => act({ type: 'qty', qty: 0 })}>
+                  <button className="link danger" onClick={() => {if(confirm('Leave this basket and its chat? You will need an open invitation to rejoin.'))act({ type: 'qty', qty: 0 })}}>
                     Leave
                   </button>
                 )}
@@ -963,10 +988,11 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
           </section>
           <section className="panel stack">
             <h2>
-              <Store /> {sh?.name || 'Shop selection'}
+              <Store /> {sh?.name || (o.shop?'Shop unavailable':'Shop selection')}
             </h2>
             {sh && <p>{sh.area}</p>}
-            {lead && open && !o.shop && (
+            {o.listing&&<small>Selected kit · {o.listing}</small>}
+            {lead && stage==='open' && available && !o.shop && (
               <>
                 <p>
                   Choose a listing that covers the materials. The selected shop can see the order and
@@ -974,8 +1000,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                 </p>
                 {v.shops.flatMap((s) => s.products).length === 0 && (
                   <div className="note">
-                    No verified listings yet. You can invite parents while waiting for a shop to add
-                    prices.
+                    No verified listings yet. Ask a local shop to register and add the kit. Refresh to check for new prices before handover.
                   </div>
                 )}
                 {v.shops.flatMap((s) =>
@@ -1010,7 +1035,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                 )}
               </>
             )}
-            {stage === 'open' &&
+            {stage === 'open' && available &&
               (lead ? (
                 <button
                   disabled={!sh}
@@ -1030,9 +1055,9 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                   Lock price and request approval
                 </button>
               ) : (
-                <p>Waiting for the lead to close joining.</p>
+                <p>Waiting for the lead to request shop approval.</p>
               ))}
-            {stage === 'review' &&
+            {stage === 'review' && available &&
               (seller ? (
                 <>
                   <p>
@@ -1044,7 +1069,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
               ) : (
                 <p>Waiting for shop approval. Please don’t pay yet.</p>
               ))}
-            {stage === 'pay' && me && me.paid === 'pending' && sh?.upi && (
+            {stage === 'pay' && available && me && me.paid === 'pending' && sh?.upi && (
               <form
                 className="stack"
                 onSubmit={(e) => {
@@ -1053,9 +1078,9 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                 }}
               >
                 <h3>
-                  Pay {money(me.qty * amount)} to {sh.name}
+                  {me.needsCorrection?'Check reference for':'Pay'} {money(me.qty * amount)} {me.needsCorrection?'at':'to'} {sh.name}
                 </h3>
-                {demo ? (
+                {me.needsCorrection ? <p className="note">The shop could not match your reference. Check your transaction and contact the shop in chat. If you already paid, do not pay again. Submit the corrected reference below.</p>:demo ? (
                   <p className="note">Demo only. No money will be sent.</p>
                 ) : (
                   <>
@@ -1071,7 +1096,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                       className="button soft"
                       onClick={(e) => {
                         if (
-                          !confirm(
+                          Date.now()>=o.when || !confirm(
                             'Approve ' +
                               money(me.qty * amount) +
                               ' to ' +
@@ -1114,7 +1139,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                 </button>
               </form>
             )}
-            {stage === 'pay' && me && !sh?.upi && (
+            {stage === 'pay' && available && me && !sh?.upi && (
               <p>Shop unavailable. Pause payment and contact the administrator.</p>
             )}
             {stage === 'pay' && me && me.paid !== 'pending' && (
@@ -1124,13 +1149,13 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                   : 'The shop is checking your reference.'}
               </p>
             )}
-            {stage === 'packing' &&
+            {stage === 'packing' && !paused &&
               (seller ? (
                 <button onClick={() => act({ type: 'ready' })}>Mark all kits ready</button>
               ) : (
                 <p>The shop is packing the kits.</p>
               ))}
-            {stage === 'ready' &&
+            {stage === 'ready' && !paused &&
               (seller ? (
                 <>
                   <p>Enter the lead’s pickup code at the counter.</p>
@@ -1186,7 +1211,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
         <div className="stack">
           <section className="panel stack">
             <h2>
-              <UsersRound /> {o.members.length} families
+              <UsersRound /> {o.members.length} {o.members.length===1?'family':'families'}
             </h2>
             {stage === 'pay' && (
               <p>
@@ -1207,7 +1232,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                 </div>
                 {stage !== 'open' && stage !== 'review' && (
                   <small>
-                    {m.received
+                    {stage==='cancelled'? (m.paid==='refunded'?'Reconciled':m.paid==='pending'?'Cancelled':'Check with shop'): m.needsCorrection?'Check reference': m.received
                       ? 'Received'
                       : m.paid === 'refunded'
                         ? 'Refund reconciled'
@@ -1240,7 +1265,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                     </button>
                     <button
                       className="link"
-                      onClick={() => act({ type: 'receipt', target: m.id, ref: m.ref, ok: false })}
+                      onClick={() => {if(confirm('Ask '+m.name+' to check this reference?'))act({ type: 'receipt', target: m.id, ref: m.ref, ok: false })}}
                     >
                       Reject reference
                     </button>
@@ -1266,7 +1291,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
               <MessageCircle /> Order chat
             </h2>
             <small>Private to this group and selected shop. Never post payment or pickup codes.</small>
-            <div className="messages" aria-live="polite">
+            <div className="messages" aria-live="polite" ref={messages} onScroll={e=>{const el=e.currentTarget;atEnd.current=el.scrollHeight-el.scrollTop-el.clientHeight<45}}>
               {!o.chat.length && <p>No messages yet.</p>}
               {o.chat.map((m, i) => (
                 <div key={i}>
@@ -1282,7 +1307,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                 className="item"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  act({ type: 'chat', text: chat }, () => say(''))
+                  if(chat.trim()){atEnd.current=true;act({ type: 'chat', text: chat.trim() }, () => say(current=>current===chat?'':current))}
                 }}
               >
                 <input
@@ -1293,7 +1318,7 @@ function Basket({ v, o, run, demo }: { v: View; o: Order; run: Run; demo: boolea
                   value={chat}
                   onChange={(e) => say(e.target.value)}
                 />
-                <button aria-label="Send message">
+                <button disabled={!chat.trim()} aria-label="Send message">
                   <Send />
                 </button>
               </form>
@@ -1333,18 +1358,36 @@ function App() {
     sessionStorage.getItem('gb:demo') || sessionStorage.getItem('gb:key') || '',
   )
   const [v, display] = useState<View>(),
-    [fresh, setFresh] = useState(''),
-    [page, to] = useState(initialInvite() || 'orders'),
+    [fresh, setFresh] = useState(()=>sessionStorage.getItem('gb:unsaved') ? token : ''),
+    [pending,setPending]=useState(false),
+    [notice,notify]=useState(''),
+    [page, to] = useState(()=>route(location.hash).page),
     [error, warn] = useState('')
   const seq = useRef(0),
     busy = useRef(false)
-  function go(x: string) {
+  const lastPage=useRef(page)
+  function go(x: string, replace=false) {
+    const hash=x==='orders'?'':x==='new'?'#new':'#basket='+encodeURIComponent(x)
+    if(location.hash!==hash){
+      const update=replace? 'replaceState':'pushState'
+      history[update](null,'',location.pathname+location.search+hash)
+    }
+    lastPage.current=x
     to(x)
     warn('')
-    window.scrollTo(0, 0)
+    notify('')
+    window.scrollTo(0,0)
   }
-  function logout() {
+  useEffect(()=>{
+    if(!notice)return
+    const t=setTimeout(()=>notify(''),3500)
+    return ()=>clearTimeout(t)
+  },[notice])
+  function logout(force=false) {
+    if(!force && fresh && !confirm('Have you stored your key? Signing out will remove it from this tab.'))return
     seq.current++
+    setPending(false)
+    sessionStorage.removeItem('gb:unsaved')
     busy.current = false
     sessionStorage.removeItem('gb:demo')
     sessionStorage.removeItem('gb:key')
@@ -1352,21 +1395,24 @@ function App() {
     setFresh('')
     setToken('')
     setDemo(false)
-    go('orders')
+    go('orders',true)
   }
   function demoAccount(id: string) {
     seq.current++
     busy.current = false
+    setPending(false)
+    sessionStorage.removeItem('gb:unsaved')
     sessionStorage.setItem('gb:demo', id)
     setToken(id)
     setDemo(true)
     display(undefined)
-    go('orders')
+    go('orders',true)
   }
   const doAction = async (a: Action, done?: (id?: string) => void, quiet = false) => {
     if (busy.current) return
-    if (!quiet) busy.current = true
+    if (!quiet) {busy.current = true;setPending(true);notify('')}
     const turn = ++seq.current
+    const originPage=lastPage.current
     if (!quiet) warn('')
     try {
       const data = await send({ ...a, invite: initialInvite() }, a.key || token, demo)
@@ -1375,25 +1421,32 @@ function App() {
       if (key) {
         sessionStorage.setItem('gb:key', key)
         setToken(key)
-        if (data.key) setFresh(key)
+        if (data.key) {sessionStorage.setItem('gb:unsaved','1');setFresh(key)}
       }
       display(data.view)
-      if (data.result === 'incorrect') warn('The handover code did not match.')
-      else if (a.type === 'create' || a.type === 'join') go(data.result || a.order)
-      else if (a.type === 'qty' && !a.qty) go('orders')
-      else if (!quiet) done?.(data.result)
+      if (quiet){warn(previous=>previous.startsWith('Connection lost.')?'':previous);return}
+      if(originPage!==lastPage.current)return
+      if (data.result === 'incorrect') warn('The handover code did not match. Check the code with the recipient.')
+      else if (a.type === 'create' || a.type === 'join') go(data.result || a.order,true)
+      else if (a.type === 'qty' && !a.qty) go('orders',true)
+      else {
+        done?.(data.result)
+        const feedback:Record<string,string>={product:'Listing saved',remove:'Listing removed',report:'Report sent for review',pay:'Reference sent to the shop',resolve:'Report resolved',verify:'Verification updated',block:'Account access updated',receipt:a.ok?'Receipt confirmed':'Correction requested',select:'Shop selected',lock:'Sent to the shop for approval',refund:'Reconciliation recorded',cancel:'Basket cancelled',deliver:'Handover confirmed'}
+        notify(feedback[a.type]||'')
+      }
     } catch (e) {
       if (seq.current !== turn) return
-      const msg = e instanceof Error ? e.message : 'Could not connect. Please try again.'
+      const offline=e instanceof TypeError || (e instanceof Error && e.name==='TimeoutError')
+      const msg = offline ? 'Connection lost. Refresh and check your latest changes before retrying.' : e instanceof Error ? e.message : 'Could not connect. Please try again.'
       const alertSlot = document.querySelector('dialog[open] #auth-error')
       if (alertSlot) alertSlot.textContent = msg
       else warn(msg)
-      if (quiet && msg.includes('account is unavailable')) {
-        logout()
+      if (token && (msg.includes('account is unavailable') || msg.includes('key not recognised'))) {
+        logout(true)
         warn(msg)
       }
     } finally {
-      if (turn === seq.current) busy.current = false
+      if (turn === seq.current && !quiet) {busy.current = false;setPending(false)}
     }
   }
   useEffect(() => {
@@ -1403,16 +1456,23 @@ function App() {
     }
     poll()
     const t = setInterval(poll, 12000)
-    const route = () => {
-      go(initialInvite() || 'orders')
+    const syncRoute = () => {
+      const target=route(location.hash).page
+      lastPage.current=target
+      to(target)
+      warn('')
+      notify('')
+      window.scrollTo(0,0)
       poll()
     }
-    window.addEventListener('hashchange', route)
+    window.addEventListener('hashchange', syncRoute)
     window.addEventListener('focus', poll)
+    document.addEventListener('visibilitychange',poll)
     return () => {
       clearInterval(t)
-      window.removeEventListener('hashchange', route)
+      window.removeEventListener('hashchange', syncRoute)
       window.removeEventListener('focus', poll)
+      document.removeEventListener('visibilitychange',poll)
     }
   }, [token, demo])
   if (!v) {
@@ -1421,12 +1481,14 @@ function App() {
         <main className="wrap panel stack">
           <Logo />
           <p>{error || 'Opening your baskets…'}</p>
-          <button onClick={logout}>Back to sign in</button>
+          {error&&<button onClick={()=>void doAction({type:'view'})}>Try again</button>}
+          <button onClick={()=>logout()}>Back to sign in</button>
         </main>
       )
     return (
       <>
         <Welcome
+          pending={pending}
           invite={initialInvite()}
           auth={(a) => void doAction(a)}
           explore={() => {
@@ -1472,7 +1534,7 @@ function App() {
         <div className="wrap bar">
           <Logo />
           <nav>
-            {role !== 'admin' && (
+            {!fresh && role !== 'admin' && (
               <>
                 <button className={page !== 'new' ? 'current' : ''} onClick={() => go('orders')}>
                   My orders
@@ -1488,7 +1550,7 @@ function App() {
               <UserRound />
               {v.me.name} · {nameOf[role]}
             </span>
-            <button className="icon" aria-label={demo ? 'Exit demo' : 'Sign out'} onClick={logout}>
+            <button className="icon" aria-label={demo ? 'Exit demo' : 'Sign out'} onClick={()=>logout()}>
               <LogOut />
             </button>
           </div>
@@ -1502,7 +1564,8 @@ function App() {
           </button>
         </aside>
       )}
-      <main key={v.me.id}>
+      {pending?<div className="toast" role="status"><LoaderCircle className="spin"/> Saving…</div>:notice&&<div className="toast" role="status"><Check/>{notice}</div>}
+      <main key={v.me.id} aria-busy={pending} inert={pending}>
         {fresh ? (
           <section className="wrap">
             <div className="panel save stack">
@@ -1515,7 +1578,7 @@ function App() {
               </p>
               <code>{fresh}</code>
               <CopyButton value={fresh} label="Copy private key" />
-              <button onClick={() => setFresh('')}>I’ve saved it</button>
+              <button onClick={() => {sessionStorage.removeItem('gb:unsaved');setFresh('')}}>I’ve saved it</button>
             </div>
           </section>
         ) : role === 'admin' ? (
@@ -1537,7 +1600,7 @@ function App() {
             </>
           )
         ) : order ? (
-          <Basket key={order.id} v={v} o={order} run={doAction} demo={demo} />
+          <Basket key={order.id} v={v} o={order} run={doAction} demo={demo} back={()=>go('orders')} />
         ) : (
           <>
             <Heading
@@ -1549,6 +1612,7 @@ function App() {
                   : 'Review each kit before accepting payment.'
               }
             />
+            {role==='shop'&&!v.me.verified&&<div className="wrap note waiting"><ShieldCheck/> Awaiting verification. An administrator must verify your shop and merchant UPI ID before you can sell.</div>}
             <Orders v={v} run={doAction} go={go} />
           </>
         )}
@@ -1557,7 +1621,7 @@ function App() {
         <span>
           <LockKeyhole /> {demo ? 'On-device demo' : 'GroupBasket pilot'} · All times IST
         </span>
-        <button className="link" onClick={logout}>
+        <button className="link" onClick={()=>logout()}>
           {demo ? 'Exit demo' : 'Sign out'}
         </button>
       </footer>

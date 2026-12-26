@@ -3,7 +3,6 @@ import {
   project,
   register,
   type Action,
-  type Item,
 } from '../supabase/functions/basket/engine.ts'
 import { start, type Data } from '../supabase/functions/basket/service.ts'
 
@@ -24,43 +23,6 @@ export const priceList = [
 ]
 const endpoint = import.meta.env.VITE_BASKET_API || './api'
 export const preview = import.meta.env.VITE_PREVIEW === 'true'
-export function parse(text: string): Item[] {
-  const s = text
-    .replace(/[.?!]+$/, '')
-    .replace(
-      /^[\s\S]*?(?:\b(?:bring|send|provide|need|materials|items)\b(?:\s+the following)?|:)[ :\-]*/i,
-      '',
-    )
-  const words: Record<string, number> = {
-    a: 1,
-    an: 1,
-    one: 1,
-    two: 2,
-    three: 3,
-    four: 4,
-    five: 5,
-    six: 6,
-    seven: 7,
-    eight: 8,
-    nine: 9,
-    ten: 10,
-  }
-  return s
-    .split(/[,;\n•]+|\s+and\s+/i)
-    .map((x) => x.trim().replace(/^(?:[-*]|\d+[.)])\s*/, ''))
-    .filter(Boolean)
-    .map((x) => {
-      const m = x.match(
-        /^(\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten)\s*(?:x\s+|×\s*|\s+)(.+)$/i,
-      )
-      const name = (m ? m[2] : x).trim()
-      return {
-        name: name.charAt(0).toUpperCase() + name.slice(1),
-        qty: m ? words[m[1].toLowerCase()] || Number(m[1]) : 1,
-      }
-    })
-    .slice(0, 30)
-}
 export const dateInput = (time: number) => new Date(time + 330 * 60000).toISOString().slice(0, 16)
 export const time = (value: number) =>
   new Date(value).toLocaleString('en-IN', {
@@ -112,7 +74,12 @@ function demo() {
 }
 export function demoState(): Data {
   const data = localStorage.getItem('gb:example:1')
-  if (data) return JSON.parse(data)
+  if (data) {
+    try {
+      const saved=JSON.parse(data)
+      if (Array.isArray(saved?.people) && saved.orders?.length) return saved
+    } catch { /* Only disposable demo data is rebuilt. */ }
+  }
   const d = demo()
   localStorage.setItem('gb:example:1', JSON.stringify(d))
   return d
@@ -139,6 +106,7 @@ export async function send(a: Action, token: string, isDemo: boolean) {
   }
   if (preview) throw Error('This preview uses sample accounts only.')
   const res = await fetch(endpoint, {
+    signal: AbortSignal.timeout(18000),
     method: 'POST',
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },

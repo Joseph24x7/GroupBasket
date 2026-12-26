@@ -838,3 +838,57 @@ footer.wrap {
     break-inside: avoid;
   }
 }
+
+/* Keep the next action and the signed-in role legible on narrow screens. */
+.material {display:grid;grid-template-columns:minmax(0,1fr) auto 36px}
+.material .quantity{display:flex;align-items:center;color:var(--muted);font-size:.84rem}
+.quantity input{width:72px; padding-inline:8px}
+input[aria-invalid=true]{border-color:#b43246;background:#fff5f5}
+.statuscol{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.todo{color:var(--purple);font-weight:700}
+.badge.attention{background:#fff1cd;color:#794100}
+.waiting{margin-bottom:22px}
+.toast{
+  position:fixed;z-index:10;bottom:22px;left:50%;transform:translateX(-50%);
+  max-width:calc(100% - 32px);width:max-content;
+  display:flex;align-items:center;gap:9px;
+  background:var(--ink);color:white;border-radius:14px;
+  padding:12px 20px;box-shadow:0 4px 22px #24144224;pointer-events:none
+}
+.toast svg{color:#f9cc32}
+.spin{animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion: reduce){.spin{animation:none}}
+@media(max-width:840px){
+  .bar>.row{margin-left:auto}
+  .bar .profile{display:flex;max-width:32vw;gap:4px;font-size:.84rem}
+  .bar .profile svg{display:none}
+  .grid{grid-template-columns:minmax(0,1fr)}
+  .bar nav:empty{display:none}
+}
+@media(max-width:650px){
+  .bar:has(nav){display:grid;grid-template-columns:minmax(0,1fr) auto}
+  .bar nav{grid-column:1/-1;grid-row:2}
+  .bar:has(nav) .profile{max-width:29vw;font-size:.76rem;text-align:right;line-height:1.25}
+  .bar:has(nav) .logo{font-size:1.1rem;gap:5px}
+  .bar:has(nav) .logo img{width:29px;height:29px}
+  .orderline{display:grid;grid-template-columns:54px minmax(0,1fr);gap:10px 12px}
+  .orderline .thumb{width:54px;height:54px}
+  .orderline .grow{min-width:0}
+  .orderline .statuscol{grid-column:1/-1;display:flex;flex-direction:row;align-items:center;flex-wrap:wrap}
+  .orderline>strong{grid-column:1/-1;font-size:1rem}
+  .demo .row {width:100%;justify-content:space-between}
+  .demo select{max-width:calc(100% - 82px);width:220px}
+  .eyebrow, .meta span{min-width:0;overflow-wrap:anywhere}
+  .grid .item.material input{min-width:0}
+  .quantity input{width:55px}
+  .panel .item button{flex-shrink:0}
+  .count button{width:36px}
+}
+@media(max-width:365px){
+ .bar:has(nav) .logo img,.quantity{font-size:.7rem}
+ .bar:has(nav) .logo img{display:none}
+ .switch button{padding-inline:4px}
+ .intro h1 {font-size:2.05rem}
+ .bar nav button{padding-inline:6px}
+}
