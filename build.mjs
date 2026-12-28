@@ -1,11 +1,10 @@
 import { build } from 'esbuild'
-import { writeFileSync, existsSync, readFileSync } from 'node:fs'
-import { createHash } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
+import { loadOwner } from './owner.mjs'
 // The public repository never contains the account key or a live project ID.
-const path = '.local/admin-key'
-const digest = existsSync(path)
-  ? createHash('sha256').update(readFileSync(path, 'utf8').trim()).digest('hex')
-  : ''
+const digest = loadOwner()
+if (!digest && process.env.REQUIRE_OWNER === '1')
+  throw Error('Missing owner digest for production build.')
 await build({
   entryPoints: ['worker.ts'],
   outfile: 'dist/_worker.js',

@@ -1,28 +1,19 @@
 import http from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
-import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { resolve, extname, sep } from 'node:path'
-import { serve, digest, secret } from './supabase/functions/basket/service.ts'
+import { serve, secret } from './supabase/functions/basket/service.ts'
+import { loadOwner } from './owner.mjs'
 mkdirSync('.local', { recursive: true })
 const sql = new DatabaseSync('.local/pilot.db')
-sql.exec(
-  'CREATE TABLE IF NOT EXISTS pilot(id INTEGER PRIMARY KEY, version INTEGER NOT NULL, data TEXT); INSERT OR IGNORE INTO pilot VALUES(1,0,NULL)',
-)
-const store = {
-  async read() {
-    let r = sql.prepare('SELECT version,data FROM pilot WHERE id=1').get()
-    return { version: r.version, data: JSON.parse(r.data) }
-  },
-  async write(v, data) {
-    return (
-      sql
-        .prepare('UPDATE pilot SET version=version+1,data=? WHERE id=1 AND version=?')
-        .run(JSON.stringify(data), v).changes === 1
-    )
-  },
-}
-if (!existsSync('.local/admin-key')) writeFileSync('.local/admin-key', secret(), { mode: 0o600 })
-const api = serve(store, await digest(readFileSync('.local/admin-key', 'utf8').trim()))
+import { relational } from './db/store.ts'
+import { local } from './db/local.mjs'
+import { firebase } from './supabase/functions/basket/identity.ts'
+const database = local(sql)
+if (!loadOwner()) writeFileSync('.local/owner-key.txt', secret(), { mode: 0o600, flag: 'wx' })
+const owner = loadOwner()
+const api = (req) =>
+  serve(relational(database), owner, firebase(process.env.FIREBASE_PUBLIC_CONFIG))(req)
 const root = resolve('dist')
 const types = {
   '.html': 'text/html',
@@ -42,7 +33,7 @@ http
         let body = ''
         for await (const chunk of req) {
           body += chunk
-          if (body.length > 12000) {
+          if (body.length > 36000) {
             res.writeHead(413).end()
             return
           }

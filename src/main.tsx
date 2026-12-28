@@ -1,9 +1,14 @@
-import {parse, materialProblem, basketStatus, route} from './workflow.ts'
+import { SignIn } from './SignIn'
+import { ProfilePage } from './ProfilePage'
+import { endSession, sessionMarker } from './auth'
+import { parse, materialProblem, basketStatus, route } from './workflow.ts'
 import { createRoot } from 'react-dom/client'
 import { useState, useEffect, useRef, type FormEvent } from 'react'
 import {
   ShoppingBasket,
-  ArrowLeft, AlertCircle, LoaderCircle,
+  ArrowLeft,
+  AlertCircle,
+  LoaderCircle,
   UsersRound,
   Store,
   ShieldCheck,
@@ -155,17 +160,18 @@ function Heading({ tag, title, desc }: { tag: string; title: string; desc?: stri
   )
 }
 function Welcome({
-  pending,invite,
+  pending,
+  invite,
   auth,
   explore,
 }: {
-  pending:boolean
+  pending: boolean
   invite: string
-  auth: (data: Action) => void
+  auth: (v: View, key?: string, fresh?: boolean) => void
   explore: () => void
 }) {
   const [mode, modeSet] = useState(invite && !preview ? 'signup' : '')
-  const [role, set] = useState('parent')
+  const [signing, lock] = useState(false)
   const modal = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const error = modal.current?.querySelector('#auth-error')
@@ -173,8 +179,11 @@ function Welcome({
     if (mode) modal.current?.showModal()
     else modal.current?.close()
   }, [mode])
-  const shop = role === 'shop',
-    signup = mode === 'signup'
+  function close() {
+    if (signing) return
+    modeSet('')
+    void endSession().catch(() => {})
+  }
   return (
     <>
       <header>
@@ -219,7 +228,7 @@ function Welcome({
               <small>Interactive preview · Sample data only</small>
             ) : (
               <small>
-                Already have a private key?{' '}
+                Already have an account or key?{' '}
                 <button className="link" onClick={() => modeSet('login')}>
                   Sign in
                 </button>
@@ -254,86 +263,37 @@ function Welcome({
           </div>
         </div>
       </section>
-      <dialog ref={modal} aria-labelledby="auth-title" onCancel={e => pending ? e.preventDefault() : modeSet('')}>
+      <dialog
+        ref={modal}
+        aria-labelledby="auth-title"
+        onCancel={(e) => {
+          e.preventDefault()
+          close()
+        }}
+      >
         <div className="between">
           <Logo />
-          <button disabled={pending} className="icon" aria-label="Close" onClick={() => modeSet('')}>
+          <button disabled={pending || signing} className="icon" aria-label="Close" onClick={close}>
             <X />
           </button>
         </div>
-        <h2 id="auth-title">{signup ? 'Create your account' : 'Sign in with your key'}</h2>
-        <form
-          className="stack" key={mode} aria-busy={pending} inert={pending}
-          onInput={e=>{const slot=e.currentTarget.parentElement?.querySelector('#auth-error');if(slot)slot.textContent=''}}
-          onSubmit={(e) => {
-            const f = form(e)
-            auth(
-              signup
-                ? {
-                    type: 'signup',
-                    name: f.name,
-                    role,
-                    shop: shop ? { name: f.store, area: f.area, upi: f.upi.trim() } : undefined,
-                  }
-                : { type: 'view', key: f.key.trim() },
-            )
-          }}
-        >
-          {signup ? (
-            <>
-              <div className="switch">
-                {['parent', 'shop'].map((r, i) => (
-                  <button key={r} type="button" aria-pressed={r === role} onClick={() => set(r)}>
-                    {i ? <Store /> : <UsersRound />}
-                    {i ? 'Shopkeeper' : 'Parent'}
-                  </button>
-                ))}
-              </div>
-              <Field
-                name="name"
-                label="Your display name"
-                max={42}
-                placeholder="Use an adult’s name or nickname"
-              />
-              {shop && (
-                <>
-                  <Field name="store" label="Shop name" />
-                  <Field name="area" label="Pickup address" />
-                  <Field name="upi" label="Merchant UPI ID" placeholder="shop@bank" />
-                  <p>Admin approval is required before selling.</p>
-                </>
-              )}
-              <p className="hint">
-                You’ll receive a private sign-in key. Keep it safe. We cannot recover lost keys.
-              </p>
-            </>
-          ) : (
-            <>
-              <Field name="key" type="password" label="Private sign-in key" placeholder="gb_…" />
-              <p className="hint">Parents, shopkeepers and administrators use their own account keys.</p>
-            </>
-          )}
-          <button disabled={pending}>{pending?'Please wait…':signup ? 'Create account' : 'Sign in'}</button>
-          <button type="button" className="link" onClick={() => modeSet(signup ? 'login' : 'signup')}>
-            {signup ? 'Have a key? Sign in' : 'New here? Create an account'}
-          </button>
-        </form>
-        <div id="auth-error" role="alert" />
+        {mode && <SignIn initial={mode} invite={invite} complete={auth} lock={lock} />}
       </dialog>
     </>
   )
 }
-function Builder({ run }: { run: Run }) {
+function Builder({ run, grade }: { run: Run; grade?: string }) {
   const [message, setMsg] = useState(''),
     [items, itemsSet] = useState<Item[]>([]),
     [title, setTitle] = useState('')
-  const [started]=useState(Date.now)
-  const problem=materialProblem(items)
-  const review=useRef<HTMLFormElement>(null)
+  const [started] = useState(Date.now)
+  const problem = materialProblem(items)
+  const review = useRef<HTMLFormElement>(null)
   function read(s: string) {
-    if(items.length && !confirm('Replace the current kit name and materials with the new list?'))return
+    if (items.length && !confirm('Replace the current kit name and materials with the new list?')) return
     setMsg(s)
-    if(window.matchMedia('(max-width:840px)').matches)review.current?.scrollIntoView({block:'start'})
+    if (window.matchMedia('(max-width:840px)').matches)
+      review.current?.scrollIntoView({ block: 'start' })
     itemsSet(parse(s))
     setTitle(/sunflower/i.test(s) ? 'Sunflower kit' : 'Activity kit')
   }
@@ -384,11 +344,12 @@ function Builder({ run }: { run: Run }) {
           <div className="rule" />
           <p>Only include supplies. Leave out children’s names, phone numbers and private addresses.</p>
         </section>
-        <form ref={review}
+        <form
+          ref={review}
           className="panel stack"
           onSubmit={(e) => {
             const f = form(e)
-            if(problem||!items.length) return
+            if (problem || !items.length) return
             run({
               type: 'create',
               title,
@@ -420,14 +381,27 @@ function Builder({ run }: { run: Run }) {
                 aria-label={'Material ' + (i + 1)}
                 maxLength={65}
                 placeholder="Material"
-                aria-invalid={item.name.trim().length>65} value={item.name}
+                aria-invalid={item.name.trim().length > 65}
+                value={item.name}
                 onChange={(e) =>
                   itemsSet(items.map((q, j) => (j === i ? { ...q, name: e.target.value } : q)))
                 }
               />
-              <label className="quantity">Qty
-                <input type="number" aria-label={'Quantity '+(i+1)} min={1} max={100} required inputMode="numeric" value={item.qty || ''} aria-invalid={item.qty<1||item.qty>100}
-                  onChange={e=>itemsSet(items.map((q,j)=>j===i?{...q,qty:+e.target.value}:q))}/>
+              <label className="quantity">
+                Qty
+                <input
+                  type="number"
+                  aria-label={'Quantity ' + (i + 1)}
+                  min={1}
+                  max={100}
+                  required
+                  inputMode="numeric"
+                  value={item.qty || ''}
+                  aria-invalid={item.qty < 1 || item.qty > 100}
+                  onChange={(e) =>
+                    itemsSet(items.map((q, j) => (j === i ? { ...q, qty: +e.target.value } : q)))
+                  }
+                />
               </label>
               <button
                 className="icon"
@@ -448,8 +422,8 @@ function Builder({ run }: { run: Run }) {
             <Plus />
             Add material
           </button>
-          {problem&&<p role="alert">{problem}</p>}
-          <Field name="group" max={45} label="Class or group" placeholder="Class 2B" />
+          {problem && <p role="alert">{problem}</p>}
+          <Field name="group" max={45} label="Class or group" placeholder="Class 2B" value={grade} />
           <Field
             name="pickup"
             max={140}
@@ -465,8 +439,8 @@ function Builder({ run }: { run: Run }) {
             />
             <Field name="when" label="Handover (IST)" type="datetime-local" value={dateInput(next)} />
           </div>
-          {!items.length&&<small>Read the message or add a material to start.</small>}
-          <button disabled={!items.length||!!problem}>Start group order</button>
+          {!items.length && <small>Read the message or add a material to start.</small>}
+          <button disabled={!items.length || !!problem}>Start group order</button>
           <small>You’ll be the lead and reserve the first kit.</small>
         </form>
       </div>
@@ -476,11 +450,20 @@ function Builder({ run }: { run: Run }) {
 function Catalogue({ v, run }: Props) {
   const sh = v.shops.find((x) => x.id === v.me.id)!
   const [tiers, set] = useState<Price[]>(priceList),
-    [editor, edit] = useState({ name: '', stock: 40, target:'' })
-  const formRef=useRef<HTMLFormElement>(null)
-  function cancelEdit(){edit({name:'',stock:40,target:''});set(priceList)}
-  const badTier=tiers.some((t,i)=>t.min>editor.stock || t.price>10000 || t.price<1 || (i>0 &&(t.min<=tiers[i-1].min||t.price>=tiers[i-1].price)))
-  const last=tiers[tiers.length-1]
+    [editor, edit] = useState({ name: '', stock: 40, target: '' })
+  const formRef = useRef<HTMLFormElement>(null)
+  function cancelEdit() {
+    edit({ name: '', stock: 40, target: '' })
+    set(priceList)
+  }
+  const badTier = tiers.some(
+    (t, i) =>
+      t.min > editor.stock ||
+      t.price > 10000 ||
+      t.price < 1 ||
+      (i > 0 && (t.min <= tiers[i - 1].min || t.price >= tiers[i - 1].price)),
+  )
+  const last = tiers[tiers.length - 1]
   if (!sh.verified)
     return (
       <section className="wrap">
@@ -495,15 +478,16 @@ function Catalogue({ v, run }: Props) {
     )
   return (
     <div className="wrap grid">
-      <form ref={formRef}
+      <form
+        ref={formRef}
         className="stack panel"
         onSubmit={(e) => {
           e.preventDefault()
-          if(!badTier)run({ type: 'product', ...editor, tiers }, cancelEdit)
+          if (!badTier) run({ type: 'product', ...editor, tiers }, cancelEdit)
         }}
       >
         <h2>
-          <Store /> {editor.target?'Edit listing':'Set kit prices'}
+          <Store /> {editor.target ? 'Edit listing' : 'Set kit prices'}
         </h2>
         <label>
           Product or kit name
@@ -535,8 +519,8 @@ function Catalogue({ v, run }: Props) {
             {(['min', 'price'] as const).map((f) => (
               <input
                 key={f}
-                aria-label={(f==='min'?'Minimum kits ':'Price per kit ')+(i+1)}
-                max={f==='min'?editor.stock:10000}
+                aria-label={(f === 'min' ? 'Minimum kits ' : 'Price per kit ') + (i + 1)}
+                max={f === 'min' ? editor.stock : 10000}
                 type="number"
                 min="1"
                 required
@@ -561,20 +545,30 @@ function Catalogue({ v, run }: Props) {
         <button
           className="link left"
           type="button"
-          disabled={tiers.length >= 6||last.min>=editor.stock||last.price<=1}
+          disabled={tiers.length >= 6 || last.min >= editor.stock || last.price <= 1}
           onClick={() =>
-            set([...tiers, { min: Math.min(last.min+5,editor.stock), price: Math.max(1,last.price-5) }])
+            set([
+              ...tiers,
+              { min: Math.min(last.min + 5, editor.stock), price: Math.max(1, last.price - 5) },
+            ])
           }
         >
           <Plus />
           Add price tier
         </button>
-        {badTier&&<p role="alert">Each tier needs a higher quantity and a lower price. Stay within the maximum kits per group and ₹1–₹10,000 per kit.</p>}
-        <button disabled={badTier}>{editor.target?'Save changes':'Save prices'}</button>
-        {editor.target&&<button type="button" className="link" onClick={cancelEdit}>Cancel edit</button>}
-        <small>
-          Use the pencil to change a listing. Existing baskets keep their selected prices.
-        </small>
+        {badTier && (
+          <p role="alert">
+            Each tier needs a higher quantity and a lower price. Stay within the maximum kits per group
+            and ₹1–₹10,000 per kit.
+          </p>
+        )}
+        <button disabled={badTier}>{editor.target ? 'Save changes' : 'Save prices'}</button>
+        {editor.target && (
+          <button type="button" className="link" onClick={cancelEdit}>
+            Cancel edit
+          </button>
+        )}
+        <small>Use the pencil to change a listing. Existing baskets keep their selected prices.</small>
       </form>
       <div className="panel stack">
         <h2>{sh.name}</h2>
@@ -588,8 +582,8 @@ function Catalogue({ v, run }: Props) {
                 <button
                   className="icon"
                   onClick={() => {
-                    edit({ name: x.name, stock: x.stock,target:x.id })
-                    formRef.current?.scrollIntoView({block:'start'})
+                    edit({ name: x.name, stock: x.stock, target: x.id })
+                    formRef.current?.scrollIntoView({ block: 'start' })
                     set(x.tiers)
                   }}
                   aria-label="Edit prices"
@@ -600,7 +594,10 @@ function Catalogue({ v, run }: Props) {
                   aria-label="Remove listing"
                   className="icon"
                   onClick={() => {
-                    if (confirm('Remove '+x.name+' from the catalogue?')) run({ type: 'remove', target: x.id },()=>{if(editor.target===x.id)cancelEdit()})
+                    if (confirm('Remove ' + x.name + ' from the catalogue?'))
+                      run({ type: 'remove', target: x.id }, () => {
+                        if (editor.target === x.id) cancelEdit()
+                      })
                   }}
                 >
                   <Trash2 />
@@ -639,18 +636,33 @@ function Admin({ v, run }: Props) {
           <Search />
           <input
             value={term}
-            aria-label="Find by name or account ID" placeholder="Find by name or account ID"
+            aria-label="Find by name or account ID"
+            placeholder="Find by name or account ID"
             onChange={(e) => find(e.target.value)}
           />
         </label>
-        {term&&<button className="link left" onClick={()=>find('')}><X/> Show all accounts</button>}
-        {term&&!v.people.some(p=>p.role!=='admin' && [p.name,p.id,v.shops.find(sh=>sh.id===p.id)?.name].join(' ').toLowerCase().includes(term.trim().toLowerCase()))&&<p>No accounts match your search.</p>}
+        {term && (
+          <button className="link left" onClick={() => find('')}>
+            <X /> Show all accounts
+          </button>
+        )}
+        {term &&
+          !v.people.some(
+            (p) =>
+              p.role !== 'admin' &&
+              [p.name, p.id, v.shops.find((sh) => sh.id === p.id)?.name]
+                .join(' ')
+                .toLowerCase()
+                .includes(term.trim().toLowerCase()),
+          ) && <p>No accounts match your search.</p>}
         {v.people
           .filter((p) => p.role !== 'admin')
           .map((p) => {
             const sh = v.shops.find((x) => x.id === p.id)
             if (
-              !(p.name + ' ' + p.id + ' ' + (sh?.name || '')).toLowerCase().includes(term.trim().toLowerCase())
+              !(p.name + ' ' + p.id + ' ' + (sh?.name || ''))
+                .toLowerCase()
+                .includes(term.trim().toLowerCase())
             )
               return null
             return (
@@ -740,7 +752,7 @@ function Admin({ v, run }: Props) {
 }
 function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
   const [query, set] = useState(''),
-    inv = v.invite && v.invite.closes>Date.now() ? v.invite : undefined
+    inv = v.invite && v.invite.closes > Date.now() ? v.invite : undefined
   const visible = v.orders.filter((o) =>
     (o.group + ' ' + o.title + ' ' + o.id).toLowerCase().includes(query.trim().toLowerCase()),
   )
@@ -751,13 +763,28 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
           <div className="eyebrow">Private invitation · {inv.group}</div>
           <h2>{inv.title}</h2>
           <p>
-            {inv.leadName} is organising {inv.count} {inv.count===1?'kit':'kits'}.{' '}
-            {!inv.remaining ? 'All kits are reserved. Check back if a place opens.' : inv.cost ? money(inv.cost) + ' per kit if you join.' : 'Shop price pending.'}
+            {inv.leadName} is organising {inv.count} {inv.count === 1 ? 'kit' : 'kits'}.{' '}
+            {!inv.remaining
+              ? 'All kits are reserved. Check back if a place opens.'
+              : inv.cost
+                ? money(inv.cost) + ' per kit if you join.'
+                : 'Shop price pending.'}
           </p>
-          <div className="meta"><span><Store/>{inv.shopName||'Shop pending'}</span><span><Clock/> Join by {time(inv.closes)} IST</span><span><PackageCheck/> Handover {time(inv.when)} IST</span></div>
+          <div className="meta">
+            <span>
+              <Store />
+              {inv.shopName || 'Shop pending'}
+            </span>
+            <span>
+              <Clock /> Join by {time(inv.closes)} IST
+            </span>
+            <span>
+              <PackageCheck /> Handover {time(inv.when)} IST
+            </span>
+          </div>
           <p>{inv.items.map((x) => x.qty + ' × ' + x.name).join(', ')}</p>
           <button disabled={!inv.remaining} onClick={() => run({ type: 'join', order: inv.id })}>
-            {inv.remaining?'Join +1 and enter chat':'Basket full'}
+            {inv.remaining ? 'Join +1 and enter chat' : 'Basket full'}
           </button>
           <small>
             The group and selected shop can see your display name, quantity and chat messages. You
@@ -782,7 +809,8 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
         <label className="item">
           <Search />
           <input
-            aria-label="Find by kit, class or code" placeholder="Find by kit, class or code"
+            aria-label="Find by kit, class or code"
+            placeholder="Find by kit, class or code"
             value={query}
             onChange={(e) => set(e.target.value)}
           />
@@ -800,30 +828,52 @@ function Orders({ v, go, run }: Props & { go: (s: string) => void }) {
         </div>
       )}
       {visible.map((o) => {
-       const status=basketStatus(o,!!v.shops.find(s=>s.id===o.shop)?.verified)
-       const mine=o.members.find(m=>m.id===v.me.id)
-       const action = status.paused ? 'Contact admin' : status.expired ? 'Review with group' :
-          o.stage==='open'&&o.lead===v.me.id&& !o.shop ? 'Choose a shop' :
-          o.stage==='review'&&v.me.id===o.shop ? 'Review and confirm' :
-          o.stage==='pay'&& mine?.paid==='pending' ? (mine.needsCorrection?'Check reference':'Payment due') :
-          o.stage==='pay'&&v.me.id===o.shop&&o.members.some(m=>m.paid==='submitted')?'Check receipts':
-          o.stage==='ready'&&o.lead===v.me.id ? 'Show pickup code' :
-          o.stage==='collected'&&mine&&!mine.received?'Show handover code':''
-       return <button className="panel orderline" key={o.id} onClick={() => go(o.id)}>
-          <Thumb o={o} />
-          <span className="grow">
-            <small>
-              {o.group} · {o.id.slice(0, 8)}
-            </small>
-            <strong>{o.title}</strong>
-            <small>
-              {kitCount(o)} {kitCount(o) === 1 ? 'kit' : 'kits'} · {time(o.when)} IST
-            </small>
-          </span>
-          <span className="statuscol"><span className={'badge'+(status.paused||status.expired?' attention':'')}>{status.badge}</span>
-          {action&&<small className="todo">{action}</small>}</span>
-          <strong>{o.tiers.length ? money(o.price||rate(o.tiers, status.n)) + ' / kit' : 'No quote'}</strong>
-        </button>
+        const status = basketStatus(o, !!v.shops.find((s) => s.id === o.shop)?.verified)
+        const mine = o.members.find((m) => m.id === v.me.id)
+        const action = status.paused
+          ? 'Contact admin'
+          : status.expired
+            ? 'Review with group'
+            : o.stage === 'open' && o.lead === v.me.id && !o.shop
+              ? 'Choose a shop'
+              : o.stage === 'review' && v.me.id === o.shop
+                ? 'Review and confirm'
+                : o.stage === 'pay' && mine?.paid === 'pending'
+                  ? mine.needsCorrection
+                    ? 'Check reference'
+                    : 'Payment due'
+                  : o.stage === 'pay' &&
+                      v.me.id === o.shop &&
+                      o.members.some((m) => m.paid === 'submitted')
+                    ? 'Check receipts'
+                    : o.stage === 'ready' && o.lead === v.me.id
+                      ? 'Show pickup code'
+                      : o.stage === 'collected' && mine && !mine.received
+                        ? 'Show handover code'
+                        : ''
+        return (
+          <button className="panel orderline" key={o.id} onClick={() => go(o.id)}>
+            <Thumb o={o} />
+            <span className="grow">
+              <small>
+                {o.group} · {o.id.slice(0, 8)}
+              </small>
+              <strong>{o.title}</strong>
+              <small>
+                {kitCount(o)} {kitCount(o) === 1 ? 'kit' : 'kits'} · {time(o.when)} IST
+              </small>
+            </span>
+            <span className="statuscol">
+              <span className={'badge' + (status.paused || status.expired ? ' attention' : '')}>
+                {status.badge}
+              </span>
+              {action && <small className="todo">{action}</small>}
+            </span>
+            <strong>
+              {o.tiers.length ? money(o.price || rate(o.tiers, status.n)) + ' / kit' : 'No quote'}
+            </strong>
+          </button>
+        )
       })}
     </section>
   )
@@ -837,7 +887,19 @@ function Thumb({ o }: { o: Order }) {
     </i>
   )
 }
-function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: boolean;back:()=>void }) {
+function Basket({
+  v,
+  o,
+  run,
+  demo,
+  back,
+}: {
+  v: View
+  o: Order
+  run: Run
+  demo: boolean
+  back: () => void
+}) {
   const [report, show] = useState(false),
     [chat, say] = useState(''),
     [materials, expand] = useState(false)
@@ -846,11 +908,14 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
     seller = o.shop === v.me.id,
     me = o.members.find((m) => m.id === v.me.id)
   const sh = v.shops.find((x) => x.id === o.shop),
-    {n,open,full,paused,expired,available,canJoin,badge}=basketStatus(o,!!sh?.verified),
+    { n, open, full, paused, expired, available, canJoin, badge } = basketStatus(o, !!sh?.verified),
     amount = o.price || rate(o.tiers, n)
-  const messages=useRef<HTMLDivElement>(null)
-  const atEnd=useRef(true)
-  useEffect(()=>{const el=messages.current;if(el&&atEnd.current)el.scrollTop=el.scrollHeight},[o.chat.length])
+  const messages = useRef<HTMLDivElement>(null)
+  const atEnd = useRef(true)
+  useEffect(() => {
+    const el = messages.current
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight
+  }, [o.chat.length])
   const paid = o.members.filter((m) => m.paid === 'verified').length,
     received = o.members.filter((m) => m.received).length
   const act = (a: Action, cb?: (id?: string) => void) => run({ ...a, order: o.id }, cb)
@@ -866,7 +931,10 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
   )
   return (
     <div className="wrap stack">
-      <button className="link left" onClick={back}><ArrowLeft/>My orders</button>
+      <button className="link left" onClick={back}>
+        <ArrowLeft />
+        My orders
+      </button>
       <section className="panel">
         <div className="between">
           <div className="row">
@@ -879,7 +947,7 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
               <p>Lead · {o.leadName}</p>
             </div>
           </div>
-          <span className={'badge'+(paused||expired?' attention':'')}>{badge}</span>
+          <span className={'badge' + (paused || expired ? ' attention' : '')}>{badge}</span>
         </div>
         <div className="stats">
           <div>
@@ -909,10 +977,28 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
             <MapPin /> {o.pickup} · {time(o.when)} IST
           </span>
         </div>
-        {paused?<p className="note"><AlertCircle/> The lead or shop is unavailable. Pause payments and pickup, and report this to the administrator.</p>:
-          expired?<p className="note">The handover time has passed. New payments are closed. Use chat to check any outstanding transfers with the shop before cancelling.</p>:
-          stage==='open'&&!open?<p className="note">Joining is closed. Quantities are fixed. {lead? (o.shop?'Review the total and request shop approval.':'Choose a shop before handover.'):'The lead can now confirm the order.'}</p>:
-          open&&full?<p className="note">All {o.capacity} kits are reserved. No more kits can be added.</p>:null}
+        {paused ? (
+          <p className="note">
+            <AlertCircle /> The lead or shop is unavailable. Pause payments and pickup, and report this
+            to the administrator.
+          </p>
+        ) : expired ? (
+          <p className="note">
+            The handover time has passed. New payments are closed. Use chat to check any outstanding
+            transfers with the shop before cancelling.
+          </p>
+        ) : stage === 'open' && !open ? (
+          <p className="note">
+            Joining is closed. Quantities are fixed.{' '}
+            {lead
+              ? o.shop
+                ? 'Review the total and request shop approval.'
+                : 'Choose a shop before handover.'
+              : 'The lead can now confirm the order.'}
+          </p>
+        ) : open && full ? (
+          <p className="note">All {o.capacity} kits are reserved. No more kits can be added.</p>
+        ) : null}
         {canJoin && !seller && (
           <div className="row">
             {demo ? (
@@ -971,9 +1057,23 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
             {me && open && (
               <div className="between">
                 <b>Your kits</b>
-                <Count n={me.qty} limit={Math.min(10,me.qty+o.capacity-n)} set={(qty) => act({ type: 'qty', qty })} />
+                <Count
+                  n={me.qty}
+                  limit={Math.min(10, me.qty + o.capacity - n)}
+                  set={(qty) => act({ type: 'qty', qty })}
+                />
                 {!lead && (
-                  <button className="link danger" onClick={() => {if(confirm('Leave this basket and its chat? You will need an open invitation to rejoin.'))act({ type: 'qty', qty: 0 })}}>
+                  <button
+                    className="link danger"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          'Leave this basket and its chat? You will need an open invitation to rejoin.',
+                        )
+                      )
+                        act({ type: 'qty', qty: 0 })
+                    }}
+                  >
                     Leave
                   </button>
                 )}
@@ -988,11 +1088,20 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
           </section>
           <section className="panel stack">
             <h2>
-              <Store /> {sh?.name || (o.shop?'Shop unavailable':'Shop selection')}
+              <Store /> {sh?.name || (o.shop ? 'Shop unavailable' : 'Shop selection')}
             </h2>
-            {sh && <p>{sh.area}</p>}
-            {o.listing&&<small>Selected kit · {o.listing}</small>}
-            {lead && stage==='open' && available && !o.shop && (
+            {sh && (
+              <div className="merchant-details">
+                {sh.details?.photo && <img alt="" className="avatar-mini" src={sh.details.photo} />}
+                <p>
+                  {[sh.area, sh.details?.address, sh.details?.hours, sh.details?.contact]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+            )}
+            {o.listing && <small>Selected kit · {o.listing}</small>}
+            {lead && stage === 'open' && available && !o.shop && (
               <>
                 <p>
                   Choose a listing that covers the materials. The selected shop can see the order and
@@ -1000,7 +1109,8 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                 </p>
                 {v.shops.flatMap((s) => s.products).length === 0 && (
                   <div className="note">
-                    No verified listings yet. Ask a local shop to register and add the kit. Refresh to check for new prices before handover.
+                    No verified listings yet. Ask a local shop to register and add the kit. Refresh to
+                    check for new prices before handover.
                   </div>
                 )}
                 {v.shops.flatMap((s) =>
@@ -1035,7 +1145,8 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                 )}
               </>
             )}
-            {stage === 'open' && available &&
+            {stage === 'open' &&
+              available &&
               (lead ? (
                 <button
                   disabled={!sh}
@@ -1057,7 +1168,8 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
               ) : (
                 <p>Waiting for the lead to request shop approval.</p>
               ))}
-            {stage === 'review' && available &&
+            {stage === 'review' &&
+              available &&
               (seller ? (
                 <>
                   <p>
@@ -1078,9 +1190,15 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                 }}
               >
                 <h3>
-                  {me.needsCorrection?'Check reference for':'Pay'} {money(me.qty * amount)} {me.needsCorrection?'at':'to'} {sh.name}
+                  {me.needsCorrection ? 'Check reference for' : 'Pay'} {money(me.qty * amount)}{' '}
+                  {me.needsCorrection ? 'at' : 'to'} {sh.name}
                 </h3>
-                {me.needsCorrection ? <p className="note">The shop could not match your reference. Check your transaction and contact the shop in chat. If you already paid, do not pay again. Submit the corrected reference below.</p>:demo ? (
+                {me.needsCorrection ? (
+                  <p className="note">
+                    The shop could not match your reference. Check your transaction and contact the shop
+                    in chat. If you already paid, do not pay again. Submit the corrected reference below.
+                  </p>
+                ) : demo ? (
                   <p className="note">Demo only. No money will be sent.</p>
                 ) : (
                   <>
@@ -1096,7 +1214,8 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                       className="button soft"
                       onClick={(e) => {
                         if (
-                          Date.now()>=o.when || !confirm(
+                          Date.now() >= o.when ||
+                          !confirm(
                             'Approve ' +
                               money(me.qty * amount) +
                               ' to ' +
@@ -1149,13 +1268,15 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                   : 'The shop is checking your reference.'}
               </p>
             )}
-            {stage === 'packing' && !paused &&
+            {stage === 'packing' &&
+              !paused &&
               (seller ? (
                 <button onClick={() => act({ type: 'ready' })}>Mark all kits ready</button>
               ) : (
                 <p>The shop is packing the kits.</p>
               ))}
-            {stage === 'ready' && !paused &&
+            {stage === 'ready' &&
+              !paused &&
               (seller ? (
                 <>
                   <p>Enter the lead’s pickup code at the counter.</p>
@@ -1211,7 +1332,7 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
         <div className="stack">
           <section className="panel stack">
             <h2>
-              <UsersRound /> {o.members.length} {o.members.length===1?'family':'families'}
+              <UsersRound /> {o.members.length} {o.members.length === 1 ? 'family' : 'families'}
             </h2>
             {stage === 'pay' && (
               <p>
@@ -1232,15 +1353,23 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                 </div>
                 {stage !== 'open' && stage !== 'review' && (
                   <small>
-                    {stage==='cancelled'? (m.paid==='refunded'?'Reconciled':m.paid==='pending'?'Cancelled':'Check with shop'): m.needsCorrection?'Check reference': m.received
-                      ? 'Received'
-                      : m.paid === 'refunded'
-                        ? 'Refund reconciled'
-                        : m.paid === 'verified'
-                          ? 'Payment verified'
-                          : m.paid === 'submitted'
-                            ? 'Checking payment'
-                            : 'Awaiting payment'}
+                    {stage === 'cancelled'
+                      ? m.paid === 'refunded'
+                        ? 'Reconciled'
+                        : m.paid === 'pending'
+                          ? 'Cancelled'
+                          : 'Check with shop'
+                      : m.needsCorrection
+                        ? 'Check reference'
+                        : m.received
+                          ? 'Received'
+                          : m.paid === 'refunded'
+                            ? 'Refund reconciled'
+                            : m.paid === 'verified'
+                              ? 'Payment verified'
+                              : m.paid === 'submitted'
+                                ? 'Checking payment'
+                                : 'Awaiting payment'}
                   </small>
                 )}
                 {seller && m.ref && (
@@ -1265,7 +1394,10 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                     </button>
                     <button
                       className="link"
-                      onClick={() => {if(confirm('Ask '+m.name+' to check this reference?'))act({ type: 'receipt', target: m.id, ref: m.ref, ok: false })}}
+                      onClick={() => {
+                        if (confirm('Ask ' + m.name + ' to check this reference?'))
+                          act({ type: 'receipt', target: m.id, ref: m.ref, ok: false })
+                      }}
                     >
                       Reject reference
                     </button>
@@ -1291,7 +1423,15 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
               <MessageCircle /> Order chat
             </h2>
             <small>Private to this group and selected shop. Never post payment or pickup codes.</small>
-            <div className="messages" aria-live="polite" ref={messages} onScroll={e=>{const el=e.currentTarget;atEnd.current=el.scrollHeight-el.scrollTop-el.clientHeight<45}}>
+            <div
+              className="messages"
+              aria-live="polite"
+              ref={messages}
+              onScroll={(e) => {
+                const el = e.currentTarget
+                atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45
+              }}
+            >
               {!o.chat.length && <p>No messages yet.</p>}
               {o.chat.map((m, i) => (
                 <div key={i}>
@@ -1307,7 +1447,12 @@ function Basket({ v, o, run, demo,back }: { v: View; o: Order; run: Run; demo: b
                 className="item"
                 onSubmit={(e) => {
                   e.preventDefault()
-                  if(chat.trim()){atEnd.current=true;act({ type: 'chat', text: chat.trim() }, () => say(current=>current===chat?'':current))}
+                  if (chat.trim()) {
+                    atEnd.current = true
+                    act({ type: 'chat', text: chat.trim() }, () =>
+                      say((current) => (current === chat ? '' : current)),
+                    )
+                  }
                 }}
               >
                 <input
@@ -1358,44 +1503,57 @@ function App() {
     sessionStorage.getItem('gb:demo') || sessionStorage.getItem('gb:key') || '',
   )
   const [v, display] = useState<View>(),
-    [fresh, setFresh] = useState(()=>sessionStorage.getItem('gb:unsaved') ? token : ''),
-    [pending,setPending]=useState(false),
-    [notice,notify]=useState(''),
-    [page, to] = useState(()=>route(location.hash).page),
+    [fresh, setFresh] = useState(() => (sessionStorage.getItem('gb:unsaved') ? token : '')),
+    [pending, setPending] = useState(false),
+    [notice, notify] = useState(''),
+    [page, to] = useState(() => route(location.hash).page),
     [error, warn] = useState('')
   const seq = useRef(0),
     busy = useRef(false)
-  const lastPage=useRef(page)
-  function go(x: string, replace=false) {
-    const hash=x==='orders'?'':x==='new'?'#new':'#basket='+encodeURIComponent(x)
-    if(location.hash!==hash){
-      const update=replace? 'replaceState':'pushState'
-      history[update](null,'',location.pathname+location.search+hash)
+  const lastPage = useRef(page)
+  function go(x: string, replace = false) {
+    const hash =
+      x === 'profile'
+        ? '#profile'
+        : x === 'orders'
+          ? ''
+          : x === 'new'
+            ? '#new'
+            : '#basket=' + encodeURIComponent(x)
+    if (location.hash !== hash) {
+      const update = replace ? 'replaceState' : 'pushState'
+      history[update](null, '', location.pathname + location.search + hash)
     }
-    lastPage.current=x
+    lastPage.current = x
     to(x)
     warn('')
     notify('')
-    window.scrollTo(0,0)
+    window.scrollTo(0, 0)
   }
-  useEffect(()=>{
-    if(!notice)return
-    const t=setTimeout(()=>notify(''),3500)
-    return ()=>clearTimeout(t)
-  },[notice])
-  function logout(force=false) {
-    if(!force && fresh && !confirm('Have you stored your key? Signing out will remove it from this tab.'))return
+  useEffect(() => {
+    if (!notice) return
+    const t = setTimeout(() => notify(''), 3500)
+    return () => clearTimeout(t)
+  }, [notice])
+  function logout(force = false) {
+    if (
+      !force &&
+      fresh &&
+      !confirm('Have you stored your key? Signing out will remove it from this tab.')
+    )
+      return
     seq.current++
     setPending(false)
     sessionStorage.removeItem('gb:unsaved')
     busy.current = false
     sessionStorage.removeItem('gb:demo')
     sessionStorage.removeItem('gb:key')
+    if (token === sessionMarker) void endSession().catch(() => {})
     display(undefined)
     setFresh('')
     setToken('')
     setDemo(false)
-    go('orders',true)
+    go('orders', true)
   }
   function demoAccount(id: string) {
     seq.current++
@@ -1406,13 +1564,17 @@ function App() {
     setToken(id)
     setDemo(true)
     display(undefined)
-    go('orders',true)
+    go('orders', true)
   }
   const doAction = async (a: Action, done?: (id?: string) => void, quiet = false) => {
     if (busy.current) return
-    if (!quiet) {busy.current = true;setPending(true);notify('')}
+    if (!quiet) {
+      busy.current = true
+      setPending(true)
+      notify('')
+    }
     const turn = ++seq.current
-    const originPage=lastPage.current
+    const originPage = lastPage.current
     if (!quiet) warn('')
     try {
       const data = await send({ ...a, invite: initialInvite() }, a.key || token, demo)
@@ -1421,32 +1583,66 @@ function App() {
       if (key) {
         sessionStorage.setItem('gb:key', key)
         setToken(key)
-        if (data.key) {sessionStorage.setItem('gb:unsaved','1');setFresh(key)}
+        if (data.key) {
+          sessionStorage.setItem('gb:unsaved', '1')
+          setFresh(key)
+        }
       }
       display(data.view)
-      if (quiet){warn(previous=>previous.startsWith('Connection lost.')?'':previous);return}
-      if(originPage!==lastPage.current)return
-      if (data.result === 'incorrect') warn('The handover code did not match. Check the code with the recipient.')
-      else if (a.type === 'create' || a.type === 'join') go(data.result || a.order,true)
-      else if (a.type === 'qty' && !a.qty) go('orders',true)
+      if (quiet) {
+        warn((previous) => (previous.startsWith('Connection lost.') ? '' : previous))
+        return
+      }
+      if (originPage !== lastPage.current) return
+      if (data.result === 'incorrect')
+        warn('The handover code did not match. Check the code with the recipient.')
+      else if (a.type === 'create' || a.type === 'join') go(data.result || a.order, true)
+      else if (a.type === 'qty' && !a.qty) go('orders', true)
       else {
         done?.(data.result)
-        const feedback:Record<string,string>={product:'Listing saved',remove:'Listing removed',report:'Report sent for review',pay:'Reference sent to the shop',resolve:'Report resolved',verify:'Verification updated',block:'Account access updated',receipt:a.ok?'Receipt confirmed':'Correction requested',select:'Shop selected',lock:'Sent to the shop for approval',refund:'Reconciliation recorded',cancel:'Basket cancelled',deliver:'Handover confirmed'}
-        notify(feedback[a.type]||'')
+        const feedback: Record<string, string> = {
+          profile: 'Profile saved',
+          product: 'Listing saved',
+          remove: 'Listing removed',
+          report: 'Report sent for review',
+          pay: 'Reference sent to the shop',
+          resolve: 'Report resolved',
+          verify: 'Verification updated',
+          block: 'Account access updated',
+          receipt: a.ok ? 'Receipt confirmed' : 'Correction requested',
+          select: 'Shop selected',
+          lock: 'Sent to the shop for approval',
+          refund: 'Reconciliation recorded',
+          cancel: 'Basket cancelled',
+          deliver: 'Handover confirmed',
+        }
+        notify(feedback[a.type] || '')
       }
     } catch (e) {
       if (seq.current !== turn) return
-      const offline=e instanceof TypeError || (e instanceof Error && e.name==='TimeoutError')
-      const msg = offline ? 'Connection lost. Refresh and check your latest changes before retrying.' : e instanceof Error ? e.message : 'Could not connect. Please try again.'
+      const offline = e instanceof TypeError || (e instanceof Error && e.name === 'TimeoutError')
+      const msg = offline
+        ? 'Connection lost. Refresh and check your latest changes before retrying.'
+        : e instanceof Error
+          ? e.message
+          : 'Could not connect. Please try again.'
       const alertSlot = document.querySelector('dialog[open] #auth-error')
       if (alertSlot) alertSlot.textContent = msg
       else warn(msg)
-      if (token && (msg.includes('account is unavailable') || msg.includes('key not recognised'))) {
+      if (
+        token &&
+        (msg.includes('account is unavailable') ||
+          msg.includes('key not recognised') ||
+          msg.includes('Session expired'))
+      ) {
         logout(true)
         warn(msg)
       }
     } finally {
-      if (turn === seq.current && !quiet) {busy.current = false;setPending(false)}
+      if (turn === seq.current && !quiet) {
+        busy.current = false
+        setPending(false)
+      }
     }
   }
   useEffect(() => {
@@ -1457,22 +1653,22 @@ function App() {
     poll()
     const t = setInterval(poll, 12000)
     const syncRoute = () => {
-      const target=route(location.hash).page
-      lastPage.current=target
+      const target = route(location.hash).page
+      lastPage.current = target
       to(target)
       warn('')
       notify('')
-      window.scrollTo(0,0)
+      window.scrollTo(0, 0)
       poll()
     }
     window.addEventListener('hashchange', syncRoute)
     window.addEventListener('focus', poll)
-    document.addEventListener('visibilitychange',poll)
+    document.addEventListener('visibilitychange', poll)
     return () => {
       clearInterval(t)
       window.removeEventListener('hashchange', syncRoute)
       window.removeEventListener('focus', poll)
-      document.removeEventListener('visibilitychange',poll)
+      document.removeEventListener('visibilitychange', poll)
     }
   }, [token, demo])
   if (!v) {
@@ -1481,8 +1677,8 @@ function App() {
         <main className="wrap panel stack">
           <Logo />
           <p>{error || 'Opening your baskets…'}</p>
-          {error&&<button onClick={()=>void doAction({type:'view'})}>Try again</button>}
-          <button onClick={()=>logout()}>Back to sign in</button>
+          {error && <button onClick={() => void doAction({ type: 'view' })}>Try again</button>}
+          <button onClick={() => logout()}>Back to sign in</button>
         </main>
       )
     return (
@@ -1490,7 +1686,17 @@ function App() {
         <Welcome
           pending={pending}
           invite={initialInvite()}
-          auth={(a) => void doAction(a)}
+          auth={(view, key, created) => {
+            const marker = key || sessionMarker
+            sessionStorage.setItem('gb:key', marker)
+            if (created && key) {
+              sessionStorage.setItem('gb:unsaved', '1')
+              setFresh(key)
+            }
+            warn('')
+            setToken(marker)
+            display(view)
+          }}
           explore={() => {
             const sample = demoState()
             const lead = sample.orders[0].lead
@@ -1536,21 +1742,35 @@ function App() {
           <nav>
             {!fresh && role !== 'admin' && (
               <>
-                <button className={page !== 'new' ? 'current' : ''} onClick={() => go('orders')}>
+                <button
+                  className={page !== 'new' && page !== 'profile' ? 'current' : ''}
+                  onClick={() => go('orders')}
+                >
                   My orders
                 </button>
                 <button className={page === 'new' ? 'current' : ''} onClick={() => go('new')}>
                   {role === 'shop' ? 'Products' : 'Create kit'}
+                </button>
+                <button className={page === 'profile' ? 'current' : ''} onClick={() => go('profile')}>
+                  Profile
                 </button>
               </>
             )}
           </nav>
           <div className="row">
             <span className="profile">
-              <UserRound />
+              {v.profile?.photo ? (
+                <img className="avatar-mini" src={v.profile.photo} alt="" />
+              ) : (
+                <UserRound />
+              )}
               {v.me.name} · {nameOf[role]}
             </span>
-            <button className="icon" aria-label={demo ? 'Exit demo' : 'Sign out'} onClick={()=>logout()}>
+            <button
+              className="icon"
+              aria-label={demo ? 'Exit demo' : 'Sign out'}
+              onClick={() => logout()}
+            >
               <LogOut />
             </button>
           </div>
@@ -1564,7 +1784,18 @@ function App() {
           </button>
         </aside>
       )}
-      {pending?<div className="toast" role="status"><LoaderCircle className="spin"/> Saving…</div>:notice&&<div className="toast" role="status"><Check/>{notice}</div>}
+      {pending ? (
+        <div className="toast" role="status">
+          <LoaderCircle className="spin" /> Saving…
+        </div>
+      ) : (
+        notice && (
+          <div className="toast" role="status">
+            <Check />
+            {notice}
+          </div>
+        )
+      )}
       <main key={v.me.id} aria-busy={pending} inert={pending}>
         {fresh ? (
           <section className="wrap">
@@ -1578,7 +1809,14 @@ function App() {
               </p>
               <code>{fresh}</code>
               <CopyButton value={fresh} label="Copy private key" />
-              <button onClick={() => {sessionStorage.removeItem('gb:unsaved');setFresh('')}}>I’ve saved it</button>
+              <button
+                onClick={() => {
+                  sessionStorage.removeItem('gb:unsaved')
+                  setFresh('')
+                }}
+              >
+                I’ve saved it
+              </button>
             </div>
           </section>
         ) : role === 'admin' ? (
@@ -1590,9 +1828,11 @@ function App() {
             />
             <Admin v={v} run={doAction} />
           </>
+        ) : page === 'profile' ? (
+          <ProfilePage v={v} run={doAction} go={go} demo={demo} />
         ) : page === 'new' ? (
           role === 'parent' ? (
-            <Builder run={doAction} />
+            <Builder run={doAction} grade={v.profile?.grade} />
           ) : (
             <>
               <Heading title="Your catalogue" tag="Shop workspace" />
@@ -1600,7 +1840,7 @@ function App() {
             </>
           )
         ) : order ? (
-          <Basket key={order.id} v={v} o={order} run={doAction} demo={demo} back={()=>go('orders')} />
+          <Basket key={order.id} v={v} o={order} run={doAction} demo={demo} back={() => go('orders')} />
         ) : (
           <>
             <Heading
@@ -1612,7 +1852,12 @@ function App() {
                   : 'Review each kit before accepting payment.'
               }
             />
-            {role==='shop'&&!v.me.verified&&<div className="wrap note waiting"><ShieldCheck/> Awaiting verification. An administrator must verify your shop and merchant UPI ID before you can sell.</div>}
+            {role === 'shop' && !v.me.verified && (
+              <div className="wrap note waiting">
+                <ShieldCheck /> Awaiting verification. An administrator must verify your shop and
+                merchant UPI ID before you can sell.
+              </div>
+            )}
             <Orders v={v} run={doAction} go={go} />
           </>
         )}
@@ -1621,7 +1866,7 @@ function App() {
         <span>
           <LockKeyhole /> {demo ? 'On-device demo' : 'GroupBasket pilot'} · All times IST
         </span>
-        <button className="link" onClick={()=>logout()}>
+        <button className="link" onClick={() => logout()}>
           {demo ? 'Exit demo' : 'Sign out'}
         </button>
       </footer>

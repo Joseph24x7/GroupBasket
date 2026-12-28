@@ -12,5 +12,5 @@
     "jsx": "react-jsx",
     "types": ["vite/client"]
   },
-  "include": ["src", "supabase/functions/basket/engine.ts", "supabase/functions/basket/service.ts"]
+  "include": ["src", "worker.ts", "db/*.ts", "supabase/functions/basket/engine.ts", "supabase/functions/basket/service.ts"]
 }

@@ -1,4 +1,6 @@
 import { serve } from './supabase/functions/basket/service.ts'
+import { relational } from './db/store.ts'
+import { firebase } from './supabase/functions/basket/identity.ts'
 declare const OWNER_DIGEST: string
 export default {
   async fetch(req: Request, env: any) {
@@ -9,22 +11,25 @@ export default {
         { error: 'The database is being connected. Please try again shortly.' },
         { status: 503 },
       )
-    return serve(
-      {
-        async read() {
-          let row = await env.DB.prepare('SELECT version,data FROM pilot WHERE id=1').first()
-          return { version: row.version, data: JSON.parse(row.data) }
-        },
-        async write(v, data) {
-          let res = await env.DB.prepare(
-            'UPDATE pilot SET version=version+1,data=? WHERE id=1 AND version=?',
-          )
-            .bind(JSON.stringify(data), v)
-            .run()
-          return res.meta.changes === 1
-        },
-      },
-      env.ADMIN_KEY_HASH || OWNER_DIGEST,
-    )(req)
+    const store = relational(env.DB)
+    const provider = firebase(env.FIREBASE_PUBLIC_CONFIG)
+    if (req.method === 'GET' && url.searchParams.has('health')) {
+      const headers = { 'Cache-Control': 'no-store' }
+      try {
+        await store.read()
+        return Response.json(
+          {
+            schema: 2,
+            email: !!provider,
+            google: !!provider?.config.google,
+            admin: !!(env.ADMIN_KEY_HASH || OWNER_DIGEST),
+          },
+          { headers },
+        )
+      } catch {
+        return Response.json({ error: 'Database not ready.' }, { status: 503, headers })
+      }
+    }
+    return serve(store, env.ADMIN_KEY_HASH || OWNER_DIGEST, provider)(req)
   },
 }

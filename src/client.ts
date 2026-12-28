@@ -1,9 +1,4 @@
-import {
-  change,
-  project,
-  register,
-  type Action,
-} from '../supabase/functions/basket/engine.ts'
+import { change, project, register, type Action } from '../supabase/functions/basket/engine.ts'
 import { start, type Data } from '../supabase/functions/basket/service.ts'
 
 export const example =
@@ -21,7 +16,7 @@ export const priceList = [
   { min: 10, price: 69 },
   { min: 20, price: 59 },
 ]
-const endpoint = import.meta.env.VITE_BASKET_API || './api'
+import { request, idToken, sessionMarker } from './auth'
 export const preview = import.meta.env.VITE_PREVIEW === 'true'
 export const dateInput = (time: number) => new Date(time + 330 * 60000).toISOString().slice(0, 16)
 export const time = (value: number) =>
@@ -76,9 +71,11 @@ export function demoState(): Data {
   const data = localStorage.getItem('gb:example:1')
   if (data) {
     try {
-      const saved=JSON.parse(data)
+      const saved = JSON.parse(data)
       if (Array.isArray(saved?.people) && saved.orders?.length) return saved
-    } catch { /* Only disposable demo data is rebuilt. */ }
+    } catch {
+      /* Only disposable demo data is rebuilt. */
+    }
   }
   const d = demo()
   localStorage.setItem('gb:example:1', JSON.stringify(d))
@@ -105,16 +102,5 @@ export async function send(a: Action, token: string, isDemo: boolean) {
     return { view, result, key: '' }
   }
   if (preview) throw Error('This preview uses sample accounts only.')
-  const res = await fetch(endpoint, {
-    signal: AbortSignal.timeout(18000),
-    method: 'POST',
-    cache: 'no-store',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...a, key: token }),
-  })
-  if (!res.headers.get('content-type')?.includes('application/json'))
-    throw Error('The shared server is unavailable. Try again later.')
-  const data = await res.json()
-  if (!res.ok) throw Error(data.error || 'Please try again.')
-  return data
+  return request(token === sessionMarker ? { ...a, idToken: await idToken() } : { ...a, key: token })
 }

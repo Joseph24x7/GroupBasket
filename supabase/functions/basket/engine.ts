@@ -12,6 +12,7 @@ export type Shop = {
   name: string
   area: string
   upi: string
+  details?: Pick<Profile, 'address' | 'hours' | 'contact' | 'photo'>
   verified: boolean
   products: Product[]
 }
@@ -59,7 +60,18 @@ type Ticket = {
   lead?: string
   shop?: string
 }
+export type Profile = {
+  phone: string
+  locality: string
+  school: string
+  grade: string
+  photo: string
+  address: string
+  hours: string
+  contact: string
+}
 export type State = {
+  profiles?: Record<string, Profile>
   people: Person[]
   shops: Shop[]
   orders: Order[]
@@ -67,6 +79,8 @@ export type State = {
   audit: string[]
 }
 export type View = State & {
+  profile?: Profile
+  linked?: boolean
   me: Person
   invite?: Pick<Order, 'title' | 'group' | 'id' | 'stage' | 'closes' | 'items' | 'leadName'> & {
     count: number
@@ -80,8 +94,9 @@ export function blank(): State {
   return { people: [], shops: [], orders: [], reports: [], audit: [] }
 }
 export type Action = { type: string; [key: string]: any }
+export class ValidationError extends Error {}
 export function check(ok: unknown, reason: string): asserts ok {
-  if (!ok) throw new Error(reason)
+  if (!ok) throw new ValidationError(reason)
 }
 const id = () => crypto.randomUUID()
 function code() {
@@ -160,11 +175,13 @@ function active(s: State, user: string) {
   check(p && !p.blocked, 'This account is unavailable. Contact the administrator.')
   return p
 }
-function leadUnavailable(s: State,o: Order) {
-  return !s.people.some(p => p.id===o.lead && !p.blocked)
+function leadUnavailable(s: State, o: Order) {
+  return !s.people.some((p) => p.id === o.lead && !p.blocked)
 }
-function availableShop(s:State, id:string) {
-  return s.shops.find(x => x.id===id && x.verified && s.people.some(u=>u.id===x.id&&!u.blocked))
+function availableShop(s: State, id: string) {
+  return s.shops.find(
+    (x) => x.id === id && x.verified && s.people.some((u) => u.id === x.id && !u.blocked),
+  )
 }
 export function project(s: State, user: string, join = ''): View {
   const p = active(s, user),
@@ -175,11 +192,24 @@ export function project(s: State, user: string, join = ''): View {
     )
     .map((x) => ({
       ...x,
+      details: s.profiles?.[x.id]
+        ? {
+            address: s.profiles[x.id].address,
+            hours: s.profiles[x.id].hours,
+            contact: s.profiles[x.id].contact,
+            photo: s.profiles[x.id].photo,
+          }
+        : undefined,
       upi:
         admin ||
         x.id === user ||
         s.orders.some(
-          (o) => o.shop === x.id && o.stage === 'pay' && o.when>Date.now() && !leadUnavailable(s,o) && o.members.some((m) => m.id === user),
+          (o) =>
+            o.shop === x.id &&
+            o.stage === 'pay' &&
+            o.when > Date.now() &&
+            !leadUnavailable(s, o) &&
+            o.members.some((m) => m.id === user),
         )
           ? x.upi
           : '',
@@ -188,16 +218,23 @@ export function project(s: State, user: string, join = ''): View {
     .filter((o) => (o.shop === user && p.verified) || o.members.some((m) => m.id === user))
     .map((o) => ({
       ...o,
-      leadUnavailable:leadUnavailable(s,o),
-      code: o.lead === user && o.stage === 'ready' && availableShop(s,o.shop) ? o.code : '',
+      leadUnavailable: leadUnavailable(s, o),
+      code: o.lead === user && o.stage === 'ready' && availableShop(s, o.shop) ? o.code : '',
       members: o.members.map((m) => ({
         ...m,
         ref: user === m.id || user === o.shop ? m.ref : '',
         code: m.id === user && o.stage === 'collected' ? m.code : '',
       })),
     }))
-  const invited = s.orders.find((o) => o.id === join && o.stage === 'open' && o.closes > Date.now() &&
-    !o.members.some(m=>m.id===user) && !leadUnavailable(s,o) && (!o.shop || availableShop(s,o.shop)))
+  const invited = s.orders.find(
+    (o) =>
+      o.id === join &&
+      o.stage === 'open' &&
+      o.closes > Date.now() &&
+      !o.members.some((m) => m.id === user) &&
+      !leadUnavailable(s, o) &&
+      (!o.shop || availableShop(s, o.shop)),
+  )
   const invite =
     invited && p.role === 'parent'
       ? {
@@ -209,14 +246,15 @@ export function project(s: State, user: string, join = ''): View {
           items: invited.items,
           leadName: invited.leadName,
           count: kitCount(invited),
-          remaining:invited.capacity-kitCount(invited),
-          cost: kitCount(invited)<invited.capacity ? rate(invited.tiers, kitCount(invited) + 1) : 0,
-          when:invited.when,
-          shopName:availableShop(s,invited.shop)?.name,
+          remaining: invited.capacity - kitCount(invited),
+          cost: kitCount(invited) < invited.capacity ? rate(invited.tiers, kitCount(invited) + 1) : 0,
+          when: invited.when,
+          shopName: availableShop(s, invited.shop)?.name,
         }
       : undefined
   return structuredClone({
     me: p,
+    profile: s.profiles?.[user],
     people: admin ? s.people : [],
     shops,
     orders,
@@ -228,11 +266,66 @@ export function project(s: State, user: string, join = ''): View {
 export function change(s: State, user: string, a: Action, now = Date.now()) {
   const p = active(s, user),
     mine = s.shops.find((x) => x.id === user),
-    shop = (k: string) =>
-      availableShop(s,k)
+    shop = (k: string) => availableShop(s, k)
   function audit(event: string) {
     s.audit.unshift(new Date(now).toISOString() + ' · ' + p.name + ' · ' + event)
     s.audit.length = Math.min(s.audit.length, 500)
+  }
+  if (a.type === 'profile') {
+    check(p.role !== 'admin', 'Administrator profiles are managed separately.')
+    const optional = (v: unknown, n = 80) => (v === undefined || v === '' ? '' : field(v, n))
+    const phone = (v: unknown) => {
+      const text = optional(v, 18).replace(/[ ()-]/g, '')
+      check(
+        !text || /^(?:\+91)?[6-9][0-9]{9}$/.test(text),
+        'Use a 10-digit Indian mobile number, optionally with +91.',
+      )
+      return text
+    }
+    const name = field(a.name, 42)
+    const photo = optional(a.photo, 16500)
+    check(
+      !photo || /^data:image\/(?:webp|jpeg);base64,[a-zA-Z0-9+/]+={0,2}$/.test(photo),
+      'Choose a smaller photo.',
+    )
+    const profile: Profile = {
+      phone: phone(a.phone),
+      locality: optional(a.locality),
+      school: mine ? '' : optional(a.school),
+      grade: mine ? '' : optional(a.grade, 45),
+      photo,
+      address: mine ? optional(a.address, 160) : '',
+      hours: mine ? optional(a.hours, 90) : '',
+      contact: mine ? phone(a.contact) : '',
+    }
+    if (mine) {
+      const title = field(a.store),
+        area = field(a.area),
+        upi = field(a.upi, 151)
+      check(/^[a-z0-9._-]{2,100}@[a-z0-9.-]{2,50}$/i.test(upi), 'Enter the shop’s merchant UPI address.')
+      const changed = name !== p.name || title !== mine.name || area !== mine.area || upi !== mine.upi
+      if (changed) {
+        check(
+          !s.orders.some(
+            (o) =>
+              o.shop === user &&
+              o.stage !== 'done' &&
+              (o.stage !== 'cancelled' ||
+                o.members.some((m) => ['verified', 'submitted'].includes(m.paid))),
+          ),
+          'Finish open orders and resolve outstanding refunds before changing merchant details.',
+        )
+        mine.name = title
+        mine.area = area
+        mine.upi = upi
+        mine.verified = false
+        p.verified = false
+        audit('shop verification requested ' + user)
+      }
+    } else if (name !== p.name) p.verified = false
+    p.name = name
+    ;(s.profiles ??= {})[user] = profile
+    return
   }
   if (['approve', 'block', 'resolve', 'verify'].includes(a.type)) {
     check(p.role === 'admin', 'Only administrators can do this.')
@@ -256,14 +349,17 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
   if (a.type === 'product') {
     check(mine && mine.verified, 'A verified shop is required.')
     const product = { id: id(), name: field(a.name), stock: num(a.stock, 200), tiers: prices(a.tiers) }
-    check(product.tiers.every(t=>t.min<=product.stock),'Each price tier must start within the maximum kits per group.')
+    check(
+      product.tiers.every((t) => t.min <= product.stock),
+      'Each price tier must start within the maximum kits per group.',
+    )
     const named = mine.products.findIndex((i) => i.name.toLowerCase() === product.name.toLowerCase())
-    const old = a.target ? mine.products.findIndex(i=>i.id===a.target) : named
-    if(a.target) {
-      check(old>=0,'This listing changed. Reopen the latest listing to edit it.')
-      check(named<0 || named===old,'That name is already used by a different listing.')
+    const old = a.target ? mine.products.findIndex((i) => i.id === a.target) : named
+    if (a.target) {
+      check(old >= 0, 'This listing changed. Reopen the latest listing to edit it.')
+      check(named < 0 || named === old, 'That name is already used by a different listing.')
     } else {
-      check(named<0,'This listing already exists. Choose Edit prices to change it.')
+      check(named < 0, 'This listing already exists. Choose Edit prices to change it.')
     }
     // A fresh ID invalidates stale editor tabs and unconfirmed selections.
     if (old >= 0) mine.products[old] = product
@@ -274,7 +370,10 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
     return
   }
   if (a.type === 'remove') {
-    check(mine?.verified && mine.products.some(x=>x.id===a.target), 'This listing is no longer available.')
+    check(
+      mine?.verified && mine.products.some((x) => x.id === a.target),
+      'This listing is no longer available.',
+    )
     mine.products = mine.products.filter((x) => x.id !== a.target)
     return
   }
@@ -329,9 +428,9 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
     seller = o.shop === user
   const total = kitCount(o),
     open = o.stage === 'open' && now < o.closes
-  const paused=leadUnavailable(s,o) || (!!o.shop && !shop(o.shop))
-  if(seller) check(mine?.verified,'Shop verification is required to access this basket.')
-  if(paused && ['join','select','lock','accept','pay','ready','pickup'].includes(a.type))
+  const paused = leadUnavailable(s, o) || (!!o.shop && !shop(o.shop))
+  if (seller) check(mine?.verified, 'Shop verification is required to access this basket.')
+  if (paused && ['join', 'select', 'lock', 'accept', 'pay', 'ready', 'pickup'].includes(a.type))
     throw Error('This order is on hold. Contact the administrator before proceeding.')
   if (a.type === 'join') {
     check(
@@ -377,12 +476,15 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
     return
   }
   if (a.type === 'select') {
-    check(lead && o.stage==='open' && now<o.when && !o.shop, 'Only the lead can choose a shop once before handover.')
+    check(
+      lead && o.stage === 'open' && now < o.when && !o.shop,
+      'Only the lead can choose a shop once before handover.',
+    )
     const sh = shop(a.shop),
       product = sh?.products.find((x) => x.id === a.product)
     check(sh && product && product.stock >= total, 'Choose a verified shop with enough kits.')
     o.shop = sh.id
-    o.listing=product.name
+    o.listing = product.name
     o.tiers = structuredClone(product.tiers)
     o.capacity = product.stock
     o.chat.push({
@@ -430,7 +532,7 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
       'That payment reference was already submitted.',
     )
     me.paid = 'submitted'
-    me.needsCorrection=false
+    me.needsCorrection = false
     me.ref = ref
   } else if (a.type === 'receipt') {
     check(
@@ -440,7 +542,7 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
     if (a.ok === true) target.paid = 'verified'
     else {
       target.ref = ''
-      target.needsCorrection=true
+      target.needsCorrection = true
       target.paid = 'pending'
     }
     if (o.members.every((m) => m.paid === 'verified')) o.stage = 'packing'
@@ -465,7 +567,7 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
       return 'incorrect'
     }
     o.tries = 0
-    o.lockedUntil=0
+    o.lockedUntil = 0
     if (pick) {
       o.stage = 'collected'
       o.members.find((m) => m.id === o.lead)!.received = true
@@ -483,6 +585,6 @@ export function change(s: State, user: string, a: Action, now = Date.now()) {
       'Only a shop can reconcile a cancelled payment.',
     )
     target.paid = 'refunded'
-  } else throw new Error('Unknown action.')
+  } else throw new ValidationError('Unknown action.')
   audit(a.type + ' ' + o.id + (target ? ' ' + target.id : ''))
 }

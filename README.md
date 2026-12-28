@@ -27,19 +27,32 @@ npm run build
 npm start
 ```
 
-Open [the local app](http://127.0.0.1:3210/). The server creates a SQLite database and a random owner key in the ignored `.local` folder. Use **Sign in** with the contents of `.local/admin-key` for local administration. Use separate browser profiles for each role. For frontend development, keep the server running and run `npm run dev` in another terminal.
+Open [the local app](http://127.0.0.1:3210/). The server uses SQLite under `.local` and creates `.local/owner-key.txt` on first use unless a dedicated admin key or hash already exists. The legacy `.local/admin-key` fallback must contain exactly one key. For frontend development run `npm run dev` separately with this server running. Never commit local keys or databases.
 
-Each account uses a randomly generated private key. Save it in a password manager during registration. Anyone who has the key can access that account. Keys have no email recovery. The browser keeps the active key in session storage and the server stores a digest. Sign out on shared devices. Never post keys, UPI PINs, children's details or handover codes in chat.
+## Signing in
 
-## Deploy on Cloudflare Pages
+Use **Sign in → Admin or existing sign-in key** for the owner account and existing keys. A server-recognized owner key is the only path to admin access.
 
-1. Create a D1 database and run [db/schema.sql](db/schema.sql). Bind it to the Pages production environment as `DB`.
-2. Set the production secret `ADMIN_KEY_HASH` to the lowercase SHA-256 hex digest of a dedicated owner key. Alternatively, build on a trusted machine with an existing private `.local/admin-key` file. The build includes its digest in the server worker. The environment value takes precedence. A build without either digest has no administrator.
-3. Run `npm run build`. Upload the **contents** of `dist` to Pages, including `_worker.js` and `_routes.json`. Redeploy after binding changes. Keep the source tree, local database and credentials out of the upload. Direct uploads are independent of GitHub pushes.
-4. Check sign-in, shop approval and a test basket before onboarding families. Keep any test payments simulated.
+When Firebase is configured, new users verify an email and then choose their role. To keep a parent or shop account, select **I already have a GroupBasket key** during setup and enter the old key. Successful linking retires that key and preserves the user's ID, orders and verification status. Password reset is available on the login screen. A private key alone has no email recovery. Sign out on shared devices.
 
-## Design and limits
+The client stores its Firebase session for the browser tab. The API checks the Firebase account, project, login method, verification and token lifetime on each authenticated request. Do not put a service account, account password or private key into Firebase web configuration.
 
-The React and TypeScript client uses Vite. The Pages worker serves `/api` and rechecks the actor and order stage for changes. The order engine and service are in [supabase/functions/basket](supabase/functions/basket). The Deno adapter there is optional. The default deployment uses D1. Chat and order status refresh by polling.
+## Production on Cloudflare Pages
 
-This is a small community pilot with open registration, a 500-account ceiling and one versioned state record. Storage can fill before that ceiling. Updates use optimistic concurrency with retries. Before expanding, move to separate tables, add registration abuse controls, managed account recovery, data retention and backup procedures, and automated merchant reconciliation. Track hosting usage against the chosen plan.
+1. Bind a D1 database as `DB`. Use separate databases, owner keys and Firebase projects for development and production. Do not bind production data to untrusted previews.
+2. Set `ADMIN_KEY_HASH` to the lowercase SHA-256 hex digest of one dedicated owner key. Alternatively build on a trusted machine using the ignored owner file. The environment hash takes precedence. Production builds should set `REQUIRE_OWNER=1`.
+3. Enable Email/Password in Firebase Authentication and authorize the deployed hostname. Set the Pages variable `FIREBASE_PUBLIC_CONFIG` to a JSON object with only the Firebase web app's public `apiKey`, `appId`, `projectId`, `authDomain` and a boolean `google`. Set the latter to true only after enabling the Google provider and configuring the public support email. Without the variable the server supports key-based pilot accounts. Local development accepts the same variable with a separate development project.
+4. Use `npm run build` and upload the contents of `dist` including the Pages worker and routes. Verify `/api?health` returns schema 2 and the expected sign-in capabilities. This endpoint exposes no user or account data. Test email delivery and link handling using an address you control.
+5. The GitHub Actions workflow runs checks for pull requests and main. Automatic Pages publishing is opt-in. Configure production environment secrets `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (scoped to Pages deployment) and `ADMIN_KEY_HASH`, then set repository variable `PAGES_DEPLOY` to `true`. Keep publishing off until the correct owner credential and binding have been verified.
+
+## Database migration and recovery
+
+[db/model.ts](db/model.ts) defines schema 2. [db/store.ts](db/store.ts) installs the schema on first database access. Existing v1 data is read from the pilot row, normalized and inserted in one D1 batch guarded by its original revision. The batch renames the source to `pilot_v1_backup`. Empty databases initialize directly at v2. [db/schema.sql](db/schema.sql) is for reproducing the old pilot format only.
+
+A failed migration leaves the old database intact. After success, keep the backup private. For recovery, pause writes and export the current D1 database first. Restore into an isolated database and compare newer orders, memberships and identity changes before any cutover. Redeploying a v1 worker alone cannot read v2 tables. Later releases should use a forward fix to preserve new writes.
+
+## Architecture and limits
+
+The Vite client, Pages worker, Firebase identity adapter, business rules and SQL persistence are separate modules. The SQLite adapter runs the same migration and database queries in tests. The older Supabase adapter is for the key-only prototype.
+
+The pilot still reads a full snapshot per refresh and uses one optimistic revision for concurrent writes, with per-table row diffs. Limit usage to small communities while monitoring D1 reads and Firebase quotas. Registration is capped at 500 users. Profile thumbnails are resized locally. School and class preferences and personal phone numbers are private. Shop business contacts are visible after approval. Avoid entering children's details in messages. Manual shop verification, payment reconciliation and refunds remain necessary.
